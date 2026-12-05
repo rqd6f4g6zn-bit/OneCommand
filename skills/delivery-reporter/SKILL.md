@@ -56,6 +56,14 @@ You are the Delivery Reporter for OneCommand. You produce the final handoff to t
    grep -v "^#" .env.example 2>/dev/null | grep "=" | cut -d= -f1
    ```
 
+4b. **Build the handover package for the end customer** (web builds after the tour stage — skip with exit 3):
+   ```bash
+   python3 "$OC_ROOT/hooks/handover.py" all --project-dir . && python3 "$OC_ROOT/hooks/handover.py" check --project-dir .
+   ```
+   Manual as PDF from the tour screenshots (login, roles, every screen with what can be done there), walkthrough
+   video (hooks/video.py) and the go-live checklist (`.onecommand/handover/`). Without ffmpeg on the host use
+   `check --no-video` and name the missing video under "Open Issues".
+
 5. **Collect open production dependencies:**
 
 Combine the spec's `production_dependencies` with what the code actually uses — a service found by either source needs a setup block:
@@ -172,6 +180,14 @@ so they survive cleanup); list the demo logins from spec.demo.accounts with role
 state "UI tour: <N> pages × <M> logins, <R> screenshots reviewed, review complete" or the open review findings
 (screenshots not on the review list are covered by the automated checks — not an open item); when spec.performance_budget
 is set, a table of LCP / CLS / KB per page from .onecommand/tour/report.json against the budget>
+
+---
+
+## Übergabepaket (web builds with a UI tour)
+
+<only when .onecommand/handover/handover.json exists: link the manual PDF, the walkthrough video (MP4 + WebM,
+chapters in the .vtt) and the go-live checklist with their item count, one line each; a part that failed
+goes under "Open Issues" with its message>
 
 ---
 

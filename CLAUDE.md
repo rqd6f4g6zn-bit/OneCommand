@@ -71,6 +71,10 @@ never stops for `/clear`. auto-clear SAVE is a silent checkpoint after every pha
   robotic speech engine, voice samples via `voice.tts_endpoint`, a pronunciation round trip via
   `voice.stt_endpoint`; run by the gate's `tour` stage.
   `dataset.py --task speech` checks voice recordings (own brand voice) and reports the hours per voice path.
+- `hooks/handover.py manual|video|checklist|all|check` (Phase 8, delivery-reporter): the end customer's package in
+  `.onecommand/handover/` — manual PDF from the tour screenshots (login, roles, every screen with its module
+  features; Playwright prints it), walkthrough video via video.py with WebVTT chapters, go-live checklist (domain,
+  secrets, demo logins, services, env vars, compliance with sources, integrations, demo facts, languages).
 - `hooks/video.py probe|scenes|render|check`: website videos (ffmpeg) — cut, Ken Burns, MP4 + WebM + poster
   within `max_kb`; used by the `video-producer` skill when `spec.media.videos` is set.
 - Exit codes: 0 passed · 1 failed · 2 usage error · 3 not applicable (no package.json).
