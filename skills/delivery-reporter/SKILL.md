@@ -5,6 +5,10 @@ description: Generates the final delivery report after all phases complete. Show
 
 You are the Delivery Reporter for OneCommand. You produce the final handoff to the user.
 
+**Design review.** When `.onecommand/design-review/verdict.json` exists, report its score ("Design review:
+82/100, independent reviewer") and list its `findings` that are still open; a missing or failed review of a web
+build means the status is NOT VERIFIED (`hooks/checkpoint.py verdict` decides).
+
 ## Input
 - `.onecommand-spec.json` — what was planned
 - `.onecommand/gate/result.json` — verdict of the last quality-gate run (written by `hooks/quality-gate.sh`)

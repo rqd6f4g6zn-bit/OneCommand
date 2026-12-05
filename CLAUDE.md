@@ -52,6 +52,9 @@ never stops for `/clear`. auto-clear SAVE is a silent checkpoint after every pha
   `cmd | tee log; $?` — that is `tee`'s exit code. Output: `<project>/.onecommand/gate/result.json`.
 - `hooks/acceptance-report.py validate` checks a spec's acceptance criteria; `report` maps Playwright
   results (test titles start with `AC-###`) onto them. A missing test counts as a failure.
+- `hooks/test-quality.py lint|mutate` (gate steps `test-quality`, `mutation`): a test must act and assert its
+  criterion's quoted texts/status codes; then a few of those texts are changed in the app source and the matching
+  tests must fail (source restored, result cached; `OC_GATE_MUTATION=off` skips it).
 - `hooks/api-contract.py` (gate step `contract`): `api_contract` in the spec → one generated TypeScript
   file both sides import; fails on hand-edited types, missing route handlers and untyped handlers/fetches.
 - `hooks/ui-tour.py` (stage `tour`): demo seed, production start with fresh secrets, every page as every
@@ -65,6 +68,10 @@ never stops for `/clear`. auto-clear SAVE is a silent checkpoint after every pha
   `.onecommand/i18n/review.md`; `review-status` must pass before delivery. WordPress (spec `wordpress`): gettext
   calls with the right text domain, `.po` per language with an up-to-date `.mo`, no text in template markup;
   wp-gate.py runs both steps.
+- `hooks/design-review.py prepare|check|status`: independent design review after the tour (Phase 4b and after 6b).
+  `prepare` writes a packet (brief, screenshots, 10-item rubric); a fresh subagent that sees nothing else writes
+  scores with evidence; `check` computes the verdict (bar 70/100, no item at 0–1, review bound to the current
+  screenshots). `checkpoint.py verdict` requires it once prepared.
 - `hooks/wp-gate.py`: quality-gate.sh hands specs with a `wordpress` section to it — PHP lint, WordPress security
   rules (escaping, nonces, prepared SQL, ABSPATH guard, no remote fonts/CDNs, plugin budget), the real site on PHP's
   built-in server + SQLite (core via git, cached in ~/.onecommand/cache/wordpress), acceptance tests, UI tour.
@@ -111,6 +118,9 @@ never stops for `/clear`. auto-clear SAVE is a silent checkpoint after every pha
   at the baseline, new/changed criteria pass, no undeclared destructive migration. `finish` bumps the version and
   writes CHANGELOG.md.
 - Exit codes: 0 passed · 1 failed · 2 usage error · 3 not applicable (no package.json).
+- `hooks/stack-versions.json` is the single list of pinned toolchain versions (Node, Docker images, `npx` scaffolders);
+  `hooks/stack-versions.py check` (a test runs it) fails on `@latest`, a retired package or a differing version in
+  agents/skills/commands; `check --online` tells when the list itself is outdated. Update the list, then the texts.
 
 ## Shipping
 
@@ -175,6 +185,22 @@ against `bench/baselines/` shows regressions. Builds run sequentially (they shar
 no model call). Keep it from growing: load every skill once (no frontmatter preload of bundled skills —
 Step 0 reads them), put text only some specs need into a spec guide (`skills/<skill>/guides/<name>/GUIDE.md`,
 `SPEC_GUIDES` in `hooks/skill-catalog.py`), and keep target-specific orchestration in `orchestrator/`.
+`--repeat N` builds every prompt N times and reports the spread per prompt; `quality_score` (design findings,
+open review items, weak tests, flaky tests, healing runs) separates green builds. `compare` works on per-prompt means.
+
+## Build state and closing verdict
+
+`hooks/checkpoint.py` keeps the build state in `~/.onecommand/brain` (the last build) **and** in
+`<project>/.onecommand/build-state/` — `resume` restores a project's own state, so a second build never takes a
+resume point away, and lists files an interrupted phase left behind. Phases 4 and 6 take their status from the gate.
+`verdict` prints the closing banner: "Build Complete · verified" only when the gate passed, the screenshot review
+is complete and a prepared design review passed; otherwise "NOT VERIFIED" with the reason. The user's prompt is
+written to `~/.onecommand/prompt.txt` with the Write tool and read via `--prompt-file` — never pasted into a shell.
+The company name in the banner is `COMPANY` in `hooks/checkpoint.py`.
+
+`skills/craft` is the working method every phase agent loads (understand, decide with a reason, thin slice,
+evidence, self-review, honest report); its guides `craft/spec|design|tests|healing` hold one bad and one good
+example per role. German quick start: `docs/SCHNELLSTART.md`.
 
 ## Dependencies (required plugins)
 

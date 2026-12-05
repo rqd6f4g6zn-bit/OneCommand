@@ -8,6 +8,7 @@ Skills installed elsewhere (personal, project, other plugins) join this library 
 |---|---|---|---|
 | `brain-core` | 1, 7 | memory recall at start, reflection at end (via brain-agent) | always |
 | `collab-protocol` | 1, 2 | Claude/Codex task split; claude-only fallback | always |
+| `craft` | 1, 2, 4, 6 | the working method: understand, decide with a reason, thin slice, evidence, self-review, honest report | always |
 | `cross-agent-sync` | 1, 7 | load shared learnings, promote confirmed ones | always |
 | `domain-blueprints` | 1 | domain knowledge (CRM, shop, …) so short prompts get the full feature set | always |
 | `redesign` | 1 | relaunch of an existing site: crawl, public research with sources, plan with blueprint + CRM, redirects (/oc-redesign, hooks/redesign.py) | always + spec.redesign |

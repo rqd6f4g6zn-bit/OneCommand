@@ -250,7 +250,17 @@ def detect(prompt: str) -> dict[str, Any]:
 
 
 def cmd_detect(args: argparse.Namespace) -> int:
-    result = detect(args.prompt)
+    prompt = args.prompt
+    if args.prompt_file:
+        try:
+            prompt = Path(args.prompt_file).expanduser().read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            print(f"[blueprint] prompt file not readable: {exc}", file=sys.stderr)
+            return 2
+    if not prompt:
+        print("[blueprint] detect needs --prompt or --prompt-file", file=sys.stderr)
+        return 2
+    result = detect(prompt)
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=False))
     else:
@@ -628,7 +638,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("list").set_defaults(func=cmd_list)
 
     p = sub.add_parser("detect")
-    p.add_argument("--prompt", required=True)
+    p.add_argument("--prompt")
+    p.add_argument("--prompt-file", help="read the prompt from a file — safe for quotes, apostrophes and $ signs")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_detect)
 

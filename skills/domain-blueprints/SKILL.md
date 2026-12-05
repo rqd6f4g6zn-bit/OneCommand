@@ -70,7 +70,7 @@ Tiers are cumulative: `mvp` ⊂ `pro` ⊂ `enterprise`.
 
 1. **Detect**
    ```bash
-   python3 "$OC_ROOT/hooks/blueprint.py" detect --prompt "$ARGUMENTS"
+   python3 "$OC_ROOT/hooks/blueprint.py" detect --prompt-file ~/.onecommand/prompt.txt
    ```
    No match → **research the domain** and write `domain_brief` into the spec (`blueprint.py brief` prints the
    template; `check` fails until it is complete). An unknown industry is never guessed from three words.

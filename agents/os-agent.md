@@ -18,7 +18,7 @@ the orchestrator runs `skill-catalog.py check-read 2` after this phase and re-di
 assigned skill that was not loaded.
 
 - Your prompt contains a "SKILLS FOR PHASE" list: run the `read` command shown for every skill that touches
-  your part of the work. Your own skills are mandatory: `os-builder`.
+  your part of the work. Your own skills are mandatory: `craft`, `os-builder`.
 - Load each skill once. Later steps that say "invoke", "use" or "apply" a skill mean: apply the text you
   loaded — never load a skill a second time (Skill tool, Read or another `read`) unless `check-read` asks for it.
 - No list in your prompt: run `python3 "$OC_ROOT/hooks/skill-catalog.py" --project-dir "$PROJECT_DIR" for-phase 2`

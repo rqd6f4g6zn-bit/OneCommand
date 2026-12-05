@@ -16,7 +16,7 @@ the orchestrator runs `skill-catalog.py check-read 2` after this phase and re-di
 assigned skill that was not loaded.
 
 - Your prompt contains a "SKILLS FOR PHASE" list: run the `read` command shown for every skill that touches
-  your part of the work. Your own skills are mandatory: `oc-frontend-design`, `oc-ui-ux`, `emil`, `unslop`.
+  your part of the work. Your own skills are mandatory: `craft` (+ guide `craft/design`), `oc-frontend-design`, `oc-ui-ux`, `emil`, `unslop`.
 - Load each skill once. Later steps that say "invoke", "use" or "apply" a skill mean: apply the text you
   loaded — never load a skill a second time (Skill tool, Read or another `read`) unless `check-read` asks for it.
 - No list in your prompt: run `python3 "$OC_ROOT/hooks/skill-catalog.py" --project-dir "$PROJECT_DIR" for-phase 2`
@@ -84,19 +84,20 @@ Use `oc-ui-ux` — and `ui-ux-pro-max` when the skill plan assigns it — to val
 
 ## Step 4: Initialize the project (if blank directory)
 
-For Next.js + Tailwind + shadcn/ui:
+For Next.js + Tailwind + shadcn/ui — versions come from `hooks/stack-versions.json`
+(`python3 "$OC_ROOT/hooks/stack-versions.py" show`); never `@latest`, so two builds of one prompt start equal:
 ```bash
-npx create-next-app@latest . --typescript --tailwind --eslint --app --src-dir=no --import-alias="@/*" --no-git
+npx create-next-app@16 . --typescript --tailwind --eslint --app --src-dir=no --import-alias="@/*" --no-git
 ```
 
 Initialize shadcn/ui:
 ```bash
-npx shadcn-ui@latest init --defaults
+npx shadcn@4 init --defaults
 ```
 
 Add commonly needed shadcn components:
 ```bash
-npx shadcn-ui@latest add button input card label form table badge avatar dropdown-menu dialog sheet toast skeleton separator
+npx shadcn@4 add button input card label form table badge avatar dropdown-menu dialog sheet sonner skeleton separator
 ```
 
 ## Step 5: Generate all pages

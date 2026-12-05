@@ -6,6 +6,11 @@ Build complete, production-ready software systems from a single prompt.
 
 One command. Eight phases. Working software.
 
+**Neu hier? → [Schnellstart auf Deutsch](docs/SCHNELLSTART.md)** — Installation, erster Build, Dauer und Kosten,
+Fehlerbehebung. · New here? Install below, then `/onecommand "<what you want>"`: a build takes about 50 minutes
+and roughly 7–10 USD of model usage, asks at most one question and ends with a verdict you can trust —
+"Build Complete · verified" or "NOT VERIFIED" with the reason.
+
 <p align="center">
   <img src="docs/showcase/crm/02-dashboard.png" alt="NovaCRM — built from the prompt “CRM auf höchstem Niveau”" width="860">
 </p>
@@ -335,6 +340,16 @@ python3 bench/run.py compare bench/baselines/v1.5.0.json bench/results/<run-id>/
 
 Run it before and after changing a skill or agent — a lower score is a regression.
 
+One green build proves little. `--repeat 3` builds every prompt three times and reports mean, spread and pass
+rate per prompt; a prompt counts as repeatable when every run is verified and the quality score moves by at
+most 10 points. The **quality score** separates green builds from each other: it starts at 100 and loses
+points for design findings of the UI tour, open review items, tests that only half prove their criterion,
+flaky tests and healing rounds.
+
+```bash
+python3 bench/run.py run --set core --repeat 3 --skip-permissions   # 9 builds, ~8 h
+```
+
 Headless builds (`claude -p '/onecommand:onecommand "…"'`) should set
 `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`: Claude Code can run parallel phase agents in the background,
 and without it the CLI stops waiting after 600 s. `bench/run.py` sets it.
@@ -343,6 +358,17 @@ and without it the CLI stops waiting after 600 s. `bench/run.py` sets it.
 |---|---|---|---|---|
 | Notes app (v1.5.0) | 2 sentences | 100 | 18/18 | 50 min |
 | CRM enterprise (v1.6.0) | "CRM auf höchstem Niveau" | 100 | 43/43 | 50 min |
+
+## Troubleshooting
+
+| Symptom | Meaning | What to do |
+|---|---|---|
+| Build interrupted (terminal closed, limit reached) | State is saved in the project after every phase | `/oc-resume` inside the project folder — also when another build ran in between |
+| "NOT VERIFIED" at the end | Gate, screenshot review or design review did not pass | `/oc-resume`; `.onecommand/gate/errors.txt` starts with what happened and the next step |
+| `OC_ROOT=NOT_FOUND` | Claude Code cannot find the plugin | re-run `./install.sh`, restart Claude Code, `/oc-doctor` |
+| "node_modules is missing" | A gate stage ran without the install | run the gate with `--stage all` |
+| Browser revision mismatch | `@playwright/test` and the installed browser differ | the gate pins the matching version itself; otherwise `npx playwright install chromium` |
+| "tests do not prove their criterion" | Green tests that checked nothing | none — the build rewrites them; the gate no longer accepts them |
 
 ## Output
 
@@ -377,7 +403,7 @@ directory already contains a OneCommand spec, that directory is used instead (re
 ## Requirements
 
 - **Claude Code** with this plugin installed
-- **Node.js 20+**
+- **Node.js 22+** (24 recommended; generated projects target the versions in `hooks/stack-versions.json`)
 - **python3** and **rsync** (for `install.sh`)
 - **Codex CLI** for backend generation: `/codex:setup` (recommended, not required)
 - **Required plugins**: `superpowers`, `marketing-skills`

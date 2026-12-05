@@ -9,7 +9,9 @@ become measurable instead of anecdotal.
 Subcommands
 -----------
 run       Build prompts (sequentially — builds share ~/.onecommand/brain) and write
-          bench/results/<run-id>/results.{json,md}.
+          bench/results/<run-id>/results.{json,md}. `--repeat 3` builds every prompt three
+          times and reports mean, spread and pass rate per prompt: one green build proves
+          little, three show whether the result is repeatable.
 collect   Score an existing build from its stream-json log(s) and project directory.
 compare   Compare two results.json files (e.g. before/after a plugin change).
 
@@ -27,6 +29,7 @@ import json
 import logging
 import os
 import shutil
+import statistics
 import subprocess
 import sys
 import time
@@ -98,6 +101,8 @@ def score_build(project: Path | None, logs: list[Path], wall_minutes: float | No
     finished = 8 in phases
     # 0–100: verified behaviour dominates; a finished delivery without a green gate scores low.
     score = round(50 * gate_passed + 40 * ratio + 10 * finished, 1)
+    facts = parse_logs(logs)
+    quality = quality_of(project, facts.get("gate_runs", 0), int(acc.get("flaky") or 0))
     return {
         "project_dir": str(project) if project else None,
         "phases_completed": phases,
@@ -109,9 +114,45 @@ def score_build(project: Path | None, logs: list[Path], wall_minutes: float | No
                        "manual": int(acc.get("manual") or 0), "flaky": int(acc.get("flaky") or 0)},
         "delivery_report": bool(project and (project / "ONECOMMAND-DELIVERY.md").exists()),
         "wall_minutes": round(wall_minutes, 1) if wall_minutes is not None else None,
-        **parse_logs(logs),
+        **facts,
         "score": score,
+        "quality": quality,
+        "quality_score": quality["score"],
     }
+
+
+def quality_of(project: Path | None, gate_runs: int, flaky: int) -> dict[str, Any]:
+    """How good is a green build? The pass/fail score sits at 100 for every verified build, so it
+    cannot show whether a change made builds better. This one starts at 100 and loses points for
+    what the build's own reports measured: design findings of the UI tour, open review items,
+    tests that only half prove their criterion, flaky tests and healing effort."""
+    state = (project / ".onecommand") if project else None
+    tour = read_json(state / "tour" / "report.json") if state else None
+    tests = read_json(state / "gate" / "test-quality.json") if state else None
+    mutation = read_json(state / "gate" / "mutation.json") if state else None
+    design_review = read_json(state / "design-review" / "result.json") if state else None
+    review_open = 0
+    if state and (state / "tour" / "review.md").exists():
+        review_open = (state / "tour" / "review.md").read_text(errors="replace").count("- [ ] ")
+    design = len((tour or {}).get("design") or [])
+    weak_tests = len((tests or {}).get("warnings") or [])
+    survivors = len((mutation or {}).get("survivors") or [])
+    extra_runs = max(0, gate_runs - 3)   # static + e2e + tour once each is the minimum
+    penalties = {
+        "design_findings": min(30, 5 * design),
+        "review_open": min(15, 3 * review_open),
+        "weak_tests": min(10, 2 * weak_tests),
+        "tests_surviving_removal": min(15, 15 * survivors),
+        "flaky_tests": min(10, 5 * flaky),
+        "healing_runs": min(20, 2 * extra_runs),
+    }
+    out = {"score": max(0, 100 - sum(penalties.values())), "penalties": penalties,
+           "design_findings": design, "review_open": review_open, "weak_tests": weak_tests,
+           "tests_surviving_removal": survivors, "mutation_checked": (mutation or {}).get("checked"),
+           "measured": bool(tour or tests)}
+    if design_review and isinstance(design_review.get("score"), (int, float)):
+        out["design_review_score"] = design_review["score"]
+    return out
 
 
 # ─── running ──────────────────────────────────────────────────────────────────
@@ -135,15 +176,15 @@ def claude_cmd(prompt: str, plugin_dir: Path, skip_permissions: bool) -> list[st
     return cmd
 
 
-def run_one(p: dict[str, Any], run_dir: Path, args: argparse.Namespace) -> dict[str, Any]:
-    case_dir = run_dir / p["id"]
+def run_one(p: dict[str, Any], run_dir: Path, args: argparse.Namespace, attempt: int = 1) -> dict[str, Any]:
+    case_dir = run_dir / (p["id"] if args.repeat == 1 else f"{p['id']}-r{attempt}")
     app = case_dir / "app"
     app.mkdir(parents=True, exist_ok=True)
     log = case_dir / "build.log"
     cmd = claude_cmd(p["prompt"], Path(args.plugin_dir).resolve(), args.skip_permissions)
     if args.dry_run:
         print(f"[bench] {p['id']}: (cd {app} && {' '.join(cmd)} > {log})")
-        return {"id": p["id"], "type": p["type"], "dry_run": True}
+        return {"id": p["id"], "type": p["type"], "attempt": attempt, "dry_run": True}
 
     print(f"[bench] ▶ {p['id']} ({p['type']}) — log: {log}", flush=True)
     env = {**os.environ,
@@ -166,9 +207,11 @@ def run_one(p: dict[str, Any], run_dir: Path, args: argparse.Namespace) -> dict[
     project = Path(wm["project_dir"]) if wm.get("project_dir") and Path(wm["project_dir"]).exists() else app
     if project != app:
         LOG.info("%s built in %s", p["id"], project)
-    result = {"id": p["id"], "type": p["type"], "exit_code": exit_code, **score_build(project, [log], minutes, wm)}
+    result = {"id": p["id"], "type": p["type"], "attempt": attempt, "exit_code": exit_code,
+              **score_build(project, [log], minutes, wm)}
     (case_dir / "metrics.json").write_text(json.dumps(result, indent=2))
-    print(f"[bench] ✓ {p['id']}: score {result['score']} · gate {'PASSED' if result['gate_passed'] else 'FAILED'} · "
+    print(f"[bench] ✓ {p['id']}{'' if args.repeat == 1 else f' #{attempt}'}: score {result['score']} · "
+          f"quality {result['quality_score']} · gate {'PASSED' if result['gate_passed'] else 'FAILED'} · "
           f"acceptance {result['acceptance']['passed']}/{result['acceptance']['total']} · "
           f"{result['wall_minutes']} min · ${result['cost_usd']}", flush=True)
     return result
@@ -189,19 +232,60 @@ def git_sha(plugin_dir: Path) -> str:
         return "?"
 
 
+def spread(values: list[float]) -> dict[str, Any]:
+    values = [v for v in values if isinstance(v, (int, float))]
+    if not values:
+        return {"n": 0, "mean": None, "min": None, "max": None, "stdev": None}
+    return {"n": len(values), "mean": round(statistics.fmean(values), 1), "min": min(values), "max": max(values),
+            "stdev": round(statistics.stdev(values), 1) if len(values) > 1 else 0.0}
+
+
+def repeatability(builds: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Per prompt: how much do repeated builds of the same prompt differ?"""
+    by_id: dict[str, list[dict[str, Any]]] = {}
+    for b in builds:
+        if "score" in b:
+            by_id.setdefault(b["id"], []).append(b)
+    rows = []
+    for pid, runs in by_id.items():
+        quality = spread([r.get("quality_score") for r in runs])
+        rows.append({
+            "id": pid, "runs": len(runs),
+            "pass_rate": round(sum(1 for r in runs if r["gate_passed"]) / len(runs), 2),
+            "score": spread([r["score"] for r in runs]), "quality": quality,
+            "criteria": spread([r["acceptance"]["total"] for r in runs]),
+            "minutes": spread([r.get("wall_minutes") for r in runs]),
+            "cost_usd": spread([r.get("cost_usd") for r in runs]),
+            # Repeatable = every run verified and the quality score moves by at most 10 points.
+            "repeatable": all(r["gate_passed"] for r in runs) and (quality["max"] or 0) - (quality["min"] or 0) <= 10,
+        })
+    return rows
+
+
 def render_md(summary: dict[str, Any]) -> str:
     lines = [f"# OneCommand benchmark — {summary['run_id']}", "",
              f"Plugin v{summary['plugin_version']} ({summary['git_sha']}) · {len(summary['builds'])} build(s) · "
-             f"mean score **{summary['mean_score']}**", "",
-             "| Prompt | Type | Score | Gate | Acceptance | Phases | Minutes | Cost | Agents (fg) | Gate runs |",
-             "|---|---|---|---|---|---|---|---|---|---|"]
+             f"mean score **{summary['mean_score']}** · mean quality **{summary.get('mean_quality')}**", "",
+             "| Prompt | Run | Type | Score | Quality | Gate | Acceptance | Design findings | Phases | Minutes | Cost | Agents (fg) | Gate runs |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for b in summary["builds"]:
         if b.get("dry_run"):
             continue
         a = b["acceptance"]
-        lines.append(f"| {b['id']} | {b['type']} | {b['score']} | {'✅' if b['gate_passed'] else '❌'} | "
-                     f"{a['passed']}/{a['total']} | {len(b['phases_completed'])}/8 | {b['wall_minutes']} | "
-                     f"${b['cost_usd']} | {b['agents']} ({b['foreground_agents']}) | {b['gate_runs']} |")
+        q = b.get("quality") or {}
+        lines.append(f"| {b['id']} | {b.get('attempt', 1)} | {b['type']} | {b['score']} | {b.get('quality_score', '–')} | "
+                     f"{'✅' if b['gate_passed'] else '❌'} | "
+                     f"{a['passed']}/{a['total']} | {q.get('design_findings', '–')} | {len(b['phases_completed'])}/8 | "
+                     f"{b['wall_minutes']} | ${b['cost_usd']} | {b['agents']} ({b['foreground_agents']}) | {b['gate_runs']} |")
+    rows = [r for r in summary.get("repeatability") or [] if r["runs"] > 1]
+    if rows:
+        lines += ["", "## Repeatability", "",
+                  "| Prompt | Runs | Verified | Quality mean | min–max | ± | Criteria min–max | Minutes mean | Repeatable |",
+                  "|---|---|---|---|---|---|---|---|---|"]
+        for r in rows:
+            q, c = r["quality"], r["criteria"]
+            lines.append(f"| {r['id']} | {r['runs']} | {round(r['pass_rate'] * 100)} % | {q['mean']} | {q['min']}–{q['max']} | "
+                         f"{q['stdev']} | {c['min']}–{c['max']} | {r['minutes']['mean']} | {'✅' if r['repeatable'] else '❌'} |")
     return "\n".join(lines) + "\n"
 
 
@@ -209,7 +293,9 @@ def summarize(run_id: str, builds: list[dict[str, Any]], plugin_dir: Path) -> di
     scored = [b["score"] for b in builds if "score" in b]
     return {"run_id": run_id, "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "plugin_version": plugin_version(plugin_dir), "git_sha": git_sha(plugin_dir),
-            "mean_score": round(sum(scored) / len(scored), 1) if scored else None, "builds": builds}
+            "mean_score": round(sum(scored) / len(scored), 1) if scored else None,
+            "mean_quality": spread([b.get("quality_score") for b in builds if "score" in b])["mean"],
+            "repeatability": repeatability(builds), "builds": builds}
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -220,13 +306,22 @@ def cmd_run(args: argparse.Namespace) -> int:
     run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
     run_dir = Path(args.out).resolve() / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
-    builds = [run_one(p, run_dir, args) for p in prompts]
+    if args.repeat < 1:
+        print("[bench] --repeat must be at least 1", file=sys.stderr)
+        return 2
+    # Round by round (a b c, a b c), so a build never follows itself and learns from its own twin last.
+    builds = [run_one(p, run_dir, args, attempt) for attempt in range(1, args.repeat + 1) for p in prompts]
     summary = summarize(run_id, builds, Path(args.plugin_dir).resolve())
     (run_dir / "results.json").write_text(json.dumps(summary, indent=2))
     (run_dir / "results.md").write_text(render_md(summary))
     print(f"[bench] results: {run_dir / 'results.md'}")
     if args.dry_run:
         return 0
+    for r in summary["repeatability"]:
+        if r["runs"] > 1:
+            q = r["quality"]
+            print(f"[bench] {r['id']}: {r['runs']} runs · verified {round(r['pass_rate'] * 100)} % · quality "
+                  f"{q['mean']} ({q['min']}–{q['max']}) · {'repeatable' if r['repeatable'] else 'NOT repeatable'}")
     return 0 if all(b.get("gate_passed") for b in builds) else 1
 
 
@@ -243,27 +338,44 @@ def cmd_collect(args: argparse.Namespace) -> int:
     return 0 if result["gate_passed"] else 1
 
 
+def per_prompt(summary: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """One row per prompt — the mean over its repeats (older result files have one build per prompt)."""
+    rows: dict[str, dict[str, Any]] = {}
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for b in summary["builds"]:
+        if "score" in b:
+            grouped.setdefault(b["id"], []).append(b)
+    for pid, runs in grouped.items():
+        mean = lambda key: spread([r.get(key) for r in runs])["mean"]  # noqa: E731
+        rows[pid] = {"runs": len(runs), "score": mean("score"), "quality": mean("quality_score"),
+                     "passed": sum(r["acceptance"]["passed"] for r in runs), "total": sum(r["acceptance"]["total"] for r in runs),
+                     "minutes": mean("wall_minutes") or 0, "cost": mean("cost_usd") or 0}
+    return rows
+
+
 def cmd_compare(args: argparse.Namespace) -> int:
     before, after = json.loads(Path(args.before).read_text()), json.loads(Path(args.after).read_text())
-    old = {b["id"]: b for b in before["builds"] if "score" in b}
+    old, new = per_prompt(before), per_prompt(after)
     print(f"OneCommand benchmark: {before['run_id']} (v{before['plugin_version']}) → "
           f"{after['run_id']} (v{after['plugin_version']})")
-    print(f"{'prompt':<14}{'score':>16}{'acceptance':>18}{'minutes':>16}{'cost':>16}")
+    print(f"{'prompt':<14}{'runs':>6}{'score':>18}{'quality':>18}{'acceptance':>18}{'minutes':>16}{'cost':>16}")
     regressions = 0
-    for b in after["builds"]:
-        if "score" not in b:
-            continue
-        o = old.get(b["id"])
+    for pid, b in new.items():
+        o = old.get(pid)
         if not o:
-            print(f"{b['id']:<14}{'new':>16}")
+            print(f"{pid:<14}{b['runs']:>6}{'new':>18}")
             continue
         d = b["score"] - o["score"]
-        regressions += d < 0
-        acc = f"{o['acceptance']['passed']}/{o['acceptance']['total']}→{b['acceptance']['passed']}/{b['acceptance']['total']}"
-        print(f"{b['id']:<14}{o['score']:>7}→{b['score']:<6}{d:+5.1f}{acc:>18}"
-              f"{(o['wall_minutes'] or 0):>8}→{(b['wall_minutes'] or 0):<6}"
-              f"{o['cost_usd']:>8}→{b['cost_usd']:<6}")
-    print(f"mean score: {before['mean_score']} → {after['mean_score']}" + (f" · {regressions} regression(s)" if regressions else ""))
+        # Quality only counts when both sides measured it; more than 5 points down is a regression.
+        dq = (b["quality"] - o["quality"]) if o["quality"] is not None and b["quality"] is not None else None
+        regressions += d < 0 or (dq is not None and dq < -5)
+        acc = f"{o['passed']}/{o['total']}→{b['passed']}/{b['total']}"
+        quality = f"{o['quality']}→{b['quality']} {dq:+.1f}" if dq is not None else f"–→{b['quality']}"
+        print(f"{pid:<14}{b['runs']:>6}{o['score']:>8}→{b['score']:<5}{d:+5.1f}{quality:>18}{acc:>18}"
+              f"{o['minutes']:>8}→{b['minutes']:<6}{o['cost']:>8}→{b['cost']:<6}")
+    print(f"mean score: {before['mean_score']} → {after['mean_score']} · mean quality: "
+          f"{before.get('mean_quality', '–')} → {after.get('mean_quality', '–')}"
+          + (f" · {regressions} regression(s)" if regressions else ""))
     return 1 if regressions else 0
 
 
@@ -273,7 +385,9 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("run", help="build prompts and score them")
-    p.add_argument("--set", default="core", choices=("core", "extended"))
+    p.add_argument("--set", default="core", choices=sorted(json.loads(PROMPTS.read_text())["sets"]))
+    p.add_argument("--repeat", type=int, default=1,
+                   help="build every prompt N times and report the spread (3 shows repeatability)")
     p.add_argument("--only", nargs="+", help="prompt ids to run instead of a set")
     p.add_argument("--plugin-dir", default=str(REPO), help="OneCommand checkout under test")
     p.add_argument("--out", default=str(REPO / "bench" / "results"))

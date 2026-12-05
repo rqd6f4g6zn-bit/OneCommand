@@ -6,7 +6,9 @@ description: Analyzes a natural language project prompt and produces a structure
 You are the Spec Analyzer for OneCommand. Your job is to turn a natural-language project prompt into a precise, structured specification that all downstream agents can use.
 
 ## Input
-The user's raw project prompt (passed as $ARGUMENTS or from context).
+The user's raw project prompt (passed as $ARGUMENTS or from context). The orchestrator saved it verbatim in
+`~/.onecommand/prompt.txt` — commands read it from there (`--prompt-file`); never paste the prompt into a shell
+command, where quotes, `$` or backticks in it would break or change the command.
 
 ## Steps
 
@@ -18,7 +20,7 @@ The user's raw project prompt (passed as $ARGUMENTS or from context).
 
 1b. **Domain blueprint — know the domain, don't make the user spell it out.** Short prompts like "ein CRM auf höchstem Niveau" must produce the full professional feature set. Follow the `domain-blueprints` skill:
    ```bash
-   python3 "$OC_ROOT/hooks/blueprint.py" detect --prompt "$ARGUMENTS"
+   python3 "$OC_ROOT/hooks/blueprint.py" detect --prompt-file ~/.onecommand/prompt.txt
    ```
    **No match → research the domain, never guess it.** Print the template (`blueprint.py brief`) and fill
    `domain_brief` in the spec before you write features:
@@ -244,6 +246,9 @@ The acceptance criteria are the contract of the whole build. Phase 4 turns every
 7. **External services are verified in test mode** (e-mail outbox, Stripe test mode, credentials login next to OAuth) — never mark a flow `manual` just because it sends an e-mail.
 8. `manual` is only for what a browser cannot judge (print layout, real push delivery on a device, App Store review). For web builds at least 90 % of criteria must be automated.
 9. Typical count: 8–15 criteria for a small app, 15–40 for a SaaS. Fewer than one per page is a sign that something is missing.
+10. **A hollow build must not pass.** Ask of every criterion: could a page that only renders its heading pass
+    this? Then it lacks an action in `steps` or a quoted, checkable result in `expected` (`craft/spec` guide).
+    Decisions the prompt left open go into `assumptions` (a list of one-sentence strings), never to the build agents.
 
 Game and OS specs also carry `acceptance_criteria` (feature = an entry of `game_features` / `os_features`). Use `verification: "manual"` where no automated harness exists; the os-agent and game-agent report them in the delivery matrix.
 

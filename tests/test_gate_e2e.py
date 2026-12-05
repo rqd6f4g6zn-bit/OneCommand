@@ -45,8 +45,8 @@ def test_full_gate_passes_on_sqlite_app(app):
     assert out.returncode == 0, out.stdout[-4000:] + (app / ".onecommand" / "gate" / "errors.txt").read_text()
     result, acceptance = gate_files(app)
     steps = {s["step"]: s["status"] for s in result["steps"]}
-    for step in ("install", "prisma", "contract", "typecheck", "lint", "build", "unit", "database", "seed", "e2e",
-                 "acceptance", "tour"):
+    for step in ("install", "prisma", "contract", "typecheck", "lint", "build", "unit", "database", "seed",
+                 "test-quality", "e2e", "acceptance", "mutation", "tour"):
         assert steps[step] == "pass", (step, steps)
     # prisma's config loader pulls deepmerge-ts with a high advisory: recorded, not blocking.
     assert any("deepmerge-ts" in w for w in result["warnings"])
@@ -106,6 +106,63 @@ def test_broken_behaviour_fails_exactly_its_criterion(app):
         assert "AC-002 [failed]" in errors and "Title is required" in errors
     finally:
         server.write_text(original)
+
+
+def test_hollow_tests_fail_the_gate_although_playwright_is_green(app):
+    spec = app / "e2e" / "acceptance" / "notes.spec.ts"
+    original = spec.read_text()
+    spec.write_text("""import { test, expect } from '@playwright/test';
+test('AC-001: Added note appears in the list and is still there after reload', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('body')).toBeVisible();
+});
+test('AC-002: Empty title shows "Title is required"', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Add note' })).toBeVisible();
+});
+test('AC-003: GET /api/notes returns the seeded note', async ({ request }) => {
+  expect((await request.get('/api/notes')).ok()).toBeTruthy();
+});
+""")
+    try:
+        out = gate(app, "--stage", "e2e")
+        assert out.returncode == 1
+        result, acceptance = gate_files(app)
+        assert result["failed_steps"] == ["test-quality"]
+        assert acceptance["summary"]["blocking_passed"] == 3  # Playwright itself was green
+        assert "AC-002: none of the texts" in (app / ".onecommand" / "gate" / "errors.txt").read_text()
+    finally:
+        spec.write_text(original)
+
+
+def test_a_test_that_survives_a_broken_app_fails_the_removal_check(app):
+    spec = app / "e2e" / "acceptance" / "notes.spec.ts"
+    original = spec.read_text()
+    # Names the text (so the static check passes) but asserts only that some alert exists.
+    spec.write_text(original.replace("await expect(page.getByRole('alert')).toHaveText('Title is required');",
+                                     "await expect(page.getByRole('alert')).toBeAttached(); // 'Title is required'\n"
+                                     "  expect('Title is required').toContain('Title');"))
+    try:
+        out = gate(app, "--stage", "e2e")
+        assert out.returncode == 1, out.stdout[-3000:]
+        result, _ = gate_files(app)
+        assert result["failed_steps"] == ["mutation"]
+        mutation = json.loads((app / ".onecommand" / "gate" / "mutation.json").read_text())
+        assert mutation["survivors"] == ["AC-002"]
+        assert "'Title is required'" in (app / "src" / "server.ts").read_text()  # source restored
+    finally:
+        spec.write_text(original)
+
+
+def test_e2e_stage_without_installed_dependencies_says_so_at_once(tmp_path):
+    bare = tmp_path / "notes-app"
+    shutil.copytree(FIXTURE, bare, ignore=IGNORE)
+    out = gate(bare, "--stage", "e2e")
+    assert out.returncode == 1 and "database not ready" not in out.stdout
+    result, errors = json.loads((bare / ".onecommand" / "gate" / "result.json").read_text()), \
+        (bare / ".onecommand" / "gate" / "errors.txt").read_text()
+    assert result["failed_steps"] == ["install"] and result["explain"][0]["step"] == "install"
+    assert errors.startswith("===== WAS IST PASSIERT") and "node_modules is missing" in errors and "--stage all" in errors
 
 
 def test_lint_error_blocks_before_e2e(app):
