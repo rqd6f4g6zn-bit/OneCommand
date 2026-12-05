@@ -86,7 +86,13 @@ never stops for `/clear`. auto-clear SAVE is a silent checkpoint after every pha
   robotic speech engine, voice samples via `voice.tts_endpoint`, a pronunciation round trip via
   `voice.stt_endpoint`; run by the gate's `tour` stage.
   `dataset.py --task speech` checks voice recordings (own brand voice) and reports the hours per voice path.
-- `hooks/redesign.py crawl|facts|research|validate-research|plan|check` (`/oc-redesign`, skill `redesign`): an
+- `hooks/redesign.py crawl|profile|facts|research|validate-research|photos|plan|check` (`/oc-redesign`, skill
+  `redesign`): a Google share link / Maps profile is read as the old site (`profile`: Places API with
+  `GOOGLE_MAPS_API_KEY`, else rendered once, else `--from-text`; without a website the profile is the only source,
+  `redesign.header.call` = "Jetzt anrufen" tel: link); `photos` = the business's own photos (consent required) +
+  free stock photos (Unsplash/Pexels, license + credit) per page slot; every plan adds the admin module
+  `google-profile` (read via Places API without approval, write hours/posts/review replies after the owner's
+  OAuth consent). An
   existing site → `facts.json` (every fact with its URL) + `research.json` (public business info only; the
   validator rejects private data, reviewer names, facts without source) → plan `website --context <industry>
   --with <industry> --with crm` with `spec.redesign` (facts, 301 redirects, findings). `check` fails without CRM,

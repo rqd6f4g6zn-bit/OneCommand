@@ -8,7 +8,12 @@ are never invented as demo facts.
 
 Subcommands
 -----------
-crawl URL            read the site (same host, robots.txt, sitemap, PDFs, images) → <out>/site.json
+crawl URL            read the site (same host, robots.txt, sitemap, PDFs, images) → <out>/site.json;
+                     a Google link (share.google, maps.app.goo.gl, google.com/maps) is read as a profile
+photos ACTION        collect|add|consent|exclude|download|show — the business's own photos (consent required) and
+                     fitting free stock photos (Unsplash/Pexels, license + credit) → <out>/photos.json with page slots
+profile LINK         Google business profile → <out>/profile.json + site.json (Places API, rendered page or
+                     copied text); a website named in the profile is crawled too, without one the profile is the source
 facts                site.json → <out>/facts.json — every fact with the page it comes from
 research             print the research.json template and the searches to run (public business info only)
 validate-research    check research.json: sources, dates, allowed categories, no private data
@@ -135,6 +140,7 @@ PORTALS = {
     "real-estate-agency": ["ImmoScout24 (Anbieterprofil)", "Immowelt", "IVD-Maklersuche"],
     "property-management": ["VDIV-Verwaltersuche", "ProvenExpert"],
     "booking": ["Treatwell", "Yelp"],
+    "beauty-salon": ["Treatwell", "Planity", "Yelp", "Friseur-Innung / Handwerkskammer (Handwerksrolle)"],
     "shop": ["Trusted Shops", "Trustpilot"],
 }
 DEFAULT_PORTALS = ["ProvenExpert", "Trustpilot", "Yelp"]
@@ -878,6 +884,8 @@ def crawl(start: str, out_dir: Path, max_pages: int, delay: float, images: bool,
 
 
 def cmd_crawl(args: argparse.Namespace) -> int:
+    if is_google_link(args.url):
+        return run_profile(args)
     out = Path(args.out_dir)
     log(f"[redesign] reading {args.url} (max {args.max_pages} pages)", not args.quiet)
     data = crawl(args.url, out, args.max_pages, args.delay, not args.no_images, args.max_images,
@@ -905,6 +913,1128 @@ def cmd_add_page(args: argparse.Namespace) -> int:
     write_json(out / "site.json", data)
     print(f"[redesign] added {rec['path']} ({rec['text_chars']} characters, via {args.via})")
     return 0
+
+
+# ─── Google business profile (share.google, Maps links) ───────────────────────
+#
+# Many small businesses have no website of their own — only a Google business profile. A share.google link, a
+# maps.app.goo.gl link or a google.com/maps/place URL is read as the "old site": name, address, phone, opening
+# hours, category, website, rating (aggregate only), photos. Three ways, best first:
+#   1. Places API (New) when GOOGLE_MAPS_API_KEY is set — Google's own interface for this data;
+#   2. the profile page rendered once with Playwright (one page, no crawling of Google);
+#   3. the profile text copied with a browser (--from-text) when neither works (consent wall, no Node).
+# Single reviews and reviewer names are never read or stored.
+
+# Places API types → industry blueprint (the profile's category text goes through blueprint.detect as well).
+GOOGLE_TYPES = {"hair_salon": "beauty-salon", "hair_care": "beauty-salon", "beauty_salon": "beauty-salon",
+                "barber_shop": "beauty-salon", "nail_salon": "beauty-salon", "spa": "beauty-salon",
+                "restaurant": "restaurant", "cafe": "restaurant", "bar": "restaurant", "meal_takeaway": "restaurant",
+                "lawyer": "law-firm", "dentist": "medical-practice", "doctor": "medical-practice",
+                "physiotherapist": "medical-practice", "accounting": "tax-advisor",
+                "real_estate_agency": "real-estate-agency", "gym": "fitness-studio", "fitness_center": "fitness-studio",
+                "lodging": "hotel", "hotel": "hotel", "plumber": "trades", "electrician": "trades",
+                "roofing_contractor": "trades", "painter": "trades", "general_contractor": "trades"}
+GOOGLE_SHORT_HOSTS = {"share.google", "maps.app.goo.gl", "goo.gl", "g.page", "g.co"}
+RE_GOOGLE_HOST = re.compile(r"^(?:[a-z0-9-]+\.)*google\.(?:[a-z]{2,3}|co\.[a-z]{2}|com\.[a-z]{2})$")
+WEEKDAYS = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
+WEEKDAYS_EN = {"monday": "Montag", "tuesday": "Dienstag", "wednesday": "Mittwoch", "thursday": "Donnerstag",
+               "friday": "Freitag", "saturday": "Samstag", "sunday": "Sonntag"}
+RE_RATING = (re.compile(r"(?<![\d:.,])([1-5][,.]\d)\s*(?:★+|☆+|Sterne?)?\s*\(\s*(\d{1,3}(?:[.,]\d{3})*|\d+)\s*\)"),
+             re.compile(r"(?<![\d:.,])([1-5][,.]\d)\b[^\n\d]{0,30}?(\d{1,3}(?:[.,]\d{3})*|\d+)\s*"
+                        r"(?:Google-)?(?:Rezensionen|Rezension|Bewertungen|Bewertung|reviews?)", re.I))
+RE_WEBSITE = re.compile(r"(?<![@\w.])((?:https?://)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,24}"
+                        r"(?:/[^\s,;]*)?)(?![\w@])", re.I)
+NOT_WEBSITE_SUFFIX = re.compile(r"\.(?:jpe?g|png|gif|webp|svg|pdf|docx?|xlsx?|html?|php|js|css)(?:/|$)", re.I)
+PROFILE_UI_WORDS = re.compile(r"^(?:Route|Speichern|Teilen|In der Nähe|An Smartphone senden|Übersicht|Rezensionen|"
+                              r"Info|Fotos|Website|Webseite|Anrufen|Termin|Termin vereinbaren|Online-Termin|"
+                              r"Öffnungszeiten|Geöffnet|Geschlossen|Schließt|Öffnet|Plus Code|Directions|Save|"
+                              r"Share|Nearby|Overview|Reviews|About|Photos|Call|Mehr|Weniger)\b", re.I)
+
+RENDER_PROFILE_JS = r"""
+const req = require; let pw;
+try { pw = req('playwright'); } catch (e) { try { pw = req('@playwright/test'); } catch (e2) { process.exit(3); } }
+(async () => {
+  const url = process.argv[2];
+  const browser = await pw.chromium.launch(process.env.OC_CHROMIUM ? {executablePath: process.env.OC_CHROMIUM} : {});
+  const ctx = await browser.newContext({locale: 'de-DE', viewport: {width: 1280, height: 900}});
+  // Google's own "reject all" consent choice, so the profile opens without tracking consent.
+  await ctx.addCookies([{name: 'SOCS', value: 'CAESEwgDEgk0ODE3Nzk3MjQaAmRlIAEaBgiA_LyaBg', domain: '.google.com',
+                         path: '/', secure: true, sameSite: 'Lax'}]);
+  const page = await ctx.newPage();
+  await page.goto(url, {waitUntil: 'domcontentloaded', timeout: 45000});
+  for (const label of ['Alle ablehnen', 'Reject all']) {
+    const b = page.getByRole('button', {name: label});
+    if (await b.count()) { await b.first().click().catch(() => {}); await page.waitForTimeout(1500); break; }
+  }
+  await page.waitForSelector('h1', {timeout: 20000}).catch(() => {});
+  await page.waitForTimeout(2500);
+  const data = await page.evaluate(() => {
+    const q = (s) => document.querySelector(s);
+    const attr = (s, a) => { const el = q(s); return el ? el.getAttribute(a) : null; };
+    const labels = [...document.querySelectorAll('[aria-label]')].map(e => e.getAttribute('aria-label'))
+      .filter(t => t && t.length < 400);
+    const rows = [...document.querySelectorAll('table tr')].map(r => r.innerText.replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+    const main = q('[role="main"]') || document.body;
+    return {
+      url: location.href, title: document.title,
+      name: q('h1') ? q('h1').innerText : null,
+      address: attr('button[data-item-id="address"]', 'aria-label'),
+      phone: attr('button[data-item-id^="phone:tel:"]', 'data-item-id'),
+      website: attr('a[data-item-id="authority"]', 'href'),
+      category: q('button[jsaction*="category"]') ? q('button[jsaction*="category"]').innerText : null,
+      labels, rows,
+      text: main.innerText.slice(0, 20000),
+      images: [...new Set([...document.querySelectorAll('img')].map(i => i.src)
+        .filter(s => /googleusercontent\.com\/(p|gps-cs-s|gps-proxy)\//.test(s)))].slice(0, 40),
+    };
+  });
+  await browser.close();
+  process.stdout.write(JSON.stringify(data));
+})().catch((e) => { process.stderr.write(String(e)); process.exit(4); });
+"""
+
+
+def is_google_link(url: str) -> bool:
+    """A Google share link, a Maps link or a Google search result for a business — not a normal website."""
+    parts = urllib.parse.urlsplit(url if "://" in url else f"https://{url}")
+    host = parts.netloc.lower().split("@")[-1].split(":")[0]
+    if host in GOOGLE_SHORT_HOSTS:
+        return True
+    if host.startswith("maps.google."):
+        return True
+    if RE_GOOGLE_HOST.match(host):
+        path = parts.path.lower()
+        query = urllib.parse.parse_qs(parts.query)
+        return path.startswith(("/maps", "/share.google", "/search", "/url")) and (
+            path.startswith(("/maps", "/share.google")) or "kgmid" in query or "q" in query or "cid" in query)
+    return False
+
+
+def resolve_google_link(url: str, verbose: bool, check_public: bool = True, max_hops: int = 8) -> tuple[str, list[str]]:
+    """Follows a short link hop by hop (no automatic redirects) → (final URL, hops).
+
+    Every hop must be a public host (SSRF guard). Google's consent page carries the real target in `continue`;
+    a page that answers 200 with a meta/JavaScript redirect is followed too. Network errors end the walk — the
+    caller then works with the last URL reached."""
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
+    opener = urllib.request.build_opener(NoRedirect)
+    current = url if "://" in url else f"https://{url}"
+    hops = [current]
+    for _ in range(max_hops):
+        parts = urllib.parse.urlsplit(current)
+        if parts.netloc.lower().startswith("consent.google."):
+            target = (urllib.parse.parse_qs(parts.query).get("continue") or [""])[0]
+            if not target:
+                break
+            current = target
+            hops.append(current)
+            continue
+        if parts.scheme not in ("http", "https") or (check_public and not public_host(parts.netloc)):
+            log(f"  ! {current}: not a public host — stopped", verbose)
+            break
+        if not (parts.netloc.lower().split(":")[0] in GOOGLE_SHORT_HOSTS) and is_google_link(current) \
+                and "/share.google" not in parts.path and "/url" != parts.path:
+            break                                        # a Maps or search URL — the profile itself
+        req = urllib.request.Request(current, headers={"User-Agent": "Mozilla/5.0 (compatible; " + USER_AGENT + ")",
+                                                       "Accept-Language": "de,en;q=0.7"})
+        try:
+            with opener.open(req, timeout=TIMEOUT) as resp:
+                body = resp.read(256 * 1024).decode("utf-8", "replace")
+                nxt = ""
+                m = re.search(r'http-equiv=["\']?refresh["\']?[^>]*url=([^"\'>]+)', body, re.I) \
+                    or re.search(r'(?:window\.)?location(?:\.href)?\s*=\s*["\']([^"\']+)', body) \
+                    or re.search(r'<a [^>]*href=["\'](https?://[^"\']*google\.[^"\']+)', body)
+                if m:
+                    nxt = html.unescape(m.group(1))
+        except urllib.error.HTTPError as exc:
+            nxt = exc.headers.get("Location", "") if exc.headers and 300 <= exc.code < 400 else ""
+            if not nxt:
+                log(f"  ! {current}: HTTP {exc.code}", verbose)
+                break
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError, ValueError) as exc:
+            log(f"  ! {current}: {exc}", verbose)
+            break
+        if not nxt:
+            break
+        nxt = urllib.parse.urljoin(current, nxt)
+        if nxt in hops:
+            break
+        current = nxt
+        hops.append(current)
+    # google.com/url?q=… wraps the target
+    parts = urllib.parse.urlsplit(current)
+    if parts.path == "/url":
+        target = (urllib.parse.parse_qs(parts.query).get("q") or urllib.parse.parse_qs(parts.query).get("url") or [""])[0]
+        if target:
+            current = target
+            hops.append(current)
+    return current, hops
+
+
+def parse_google_url(url: str) -> dict[str, Any]:
+    """What a Maps / search URL itself says: name, coordinates, place ids."""
+    parts = urllib.parse.urlsplit(url)
+    query = urllib.parse.parse_qs(parts.query)
+    path = urllib.parse.unquote(parts.path)
+    info: dict[str, Any] = {}
+    m = re.search(r"/maps/place/([^/@]+)", path)
+    if m:
+        info["name"] = clean(m.group(1).replace("+", " "))
+    elif query.get("q") and not query["q"][0].startswith("place_id:"):
+        info["name"] = clean(query["q"][0])
+    elif query.get("query"):
+        info["name"] = clean(query["query"][0])
+    m = re.search(r"@(-?\d+\.\d+),(-?\d+\.\d+)", path) or re.search(r"!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)", url)
+    if m:
+        info["lat"], info["lng"] = float(m.group(1)), float(m.group(2))
+    if query.get("cid"):
+        info["cid"] = query["cid"][0]
+    elif query.get("ludocid"):
+        info["cid"] = query["ludocid"][0]
+    else:
+        m = re.search(r"0x[0-9a-f]+:(0x[0-9a-f]+)", url)
+        if m:
+            info["cid"] = str(int(m.group(1), 16))
+    if query.get("query_place_id"):
+        info["place_id"] = query["query_place_id"][0]
+    elif query.get("q") and query["q"][0].startswith("place_id:"):
+        info["place_id"] = query["q"][0].split(":", 1)[1]
+    else:
+        m = re.search(r"!1s(ChI[\w-]+)", url)
+        if m:
+            info["place_id"] = m.group(1)
+    if query.get("kgmid"):
+        info["kgmid"] = query["kgmid"][0]
+    return info
+
+
+def normalize_hours(entries: list[str]) -> list[str]:
+    """'Dienstag, 08:00 bis 18:00, Uhrzeiten kopieren' / 'Tuesday: 8:00 AM – 6:00 PM' → 'Dienstag: 08:00–18:00'."""
+    by_day: dict[str, str] = {}
+    for raw in entries:
+        text = clean(str(raw)).replace(" ", " ").replace(" ", " ")
+        for chunk in re.split(r";\s*|\n", text):
+            m = re.match(r"\s*([A-Za-zäöüÄÖÜ]+)\s*[,:]?\s*(.+)$", chunk)
+            if not m:
+                continue
+            day = m.group(1)
+            day = WEEKDAYS_EN.get(day.lower(), day[:1].upper() + day[1:].lower())
+            if day not in WEEKDAYS or day in by_day:
+                continue
+            value = re.sub(r",?\s*(Uhrzeiten kopieren|Copy open hours).*$", "", m.group(2), flags=re.I).strip(" ,.")
+            value = re.sub(r"\s+bis\s+|\s*[-–—]\s*|\s+to\s+", "–", value)
+            value = re.sub(r"\b(\d{1,2})\.(\d{2})\b", r"\1:\2", value)
+            if re.search(r"geschlossen|closed", value, re.I):
+                value = "geschlossen"
+            elif re.search(r"24 Stunden|Open 24 hours", value, re.I):
+                value = "24 Stunden geöffnet"
+            if value and (re.search(r"\d", value) or value in ("geschlossen", "24 Stunden geöffnet")):
+                by_day[day] = re.sub(r"\b(\d):", r"0\1:", value)
+    return [f"{d}: {by_day[d]}" for d in WEEKDAYS if d in by_day]
+
+
+def hours_from_text(lines: list[str]) -> list[str]:
+    """Weekday lines of a copied profile: 'Dienstag 08:00–18:00' or 'Dienstag' followed by the times."""
+    found = []
+    for i, line in enumerate(lines):
+        word = line.split()[0].strip(",:") if line.split() else ""
+        day = WEEKDAYS_EN.get(word.lower(), word)
+        if day in WEEKDAYS:
+            rest = line[len(word):].strip(" ,:")
+            if not rest and i + 1 < len(lines):
+                rest = lines[i + 1]
+            found.append(f"{day}: {rest}")
+    return normalize_hours(found)
+
+
+def rating_from(text: str) -> tuple[float | None, int | None]:
+    for rx in RE_RATING:
+        m = rx.search(text)
+        if m:
+            return float(m.group(1).replace(",", ".")), int(re.sub(r"\D", "", m.group(2)))
+    return None, None
+
+
+def phone_from(value: str) -> str:
+    m = RE_PHONE.search(value or "")
+    return m.group(0).strip() if m and len(re.sub(r"\D", "", m.group(0))) >= 6 else ""
+
+
+def tel_href(phone: str) -> str:
+    """'0621 524324' → 'tel:+49621524324' (German numbers; international ones keep their prefix)."""
+    d = re.sub(r"[^\d+]", "", re.sub(r"\(\s*0\s*\)", "", phone or ""))
+    if not d:
+        return ""
+    if d.startswith("00"):
+        d = "+" + d[2:]
+    elif d.startswith("0"):
+        d = "+49" + d[1:]
+    elif not d.startswith("+"):
+        d = "+49" + d
+    d = re.sub(r"^(\+\d{2})0(?=[1-9])", r"\1", d) if d.startswith("+49") else d   # +490621… → +49621…
+    return f"tel:{d}"
+
+
+def website_from(value: str | None) -> str:
+    """A website named in the profile — Google's /url?q= wrapper removed, Google's own hosts skipped."""
+    if not value:
+        return ""
+    value = value.strip()
+    parts = urllib.parse.urlsplit(value if "://" in value else f"https://{value}")
+    if RE_GOOGLE_HOST.match(parts.netloc.lower().split(":")[0]) and parts.path == "/url":
+        value = (urllib.parse.parse_qs(parts.query).get("q") or [""])[0]
+        parts = urllib.parse.urlsplit(value)
+    host = parts.netloc.lower()
+    if not host or is_google_link(value) or RE_GOOGLE_HOST.match(host.split(":")[0]) or "gstatic" in host:
+        return ""
+    return normalize_url(value if "://" in value else f"https://{value}") or ""
+
+
+def profile_from_text(text: str, name: str = "") -> dict[str, Any]:
+    """The visible text of a profile (rendered page or copied by hand) → profile fields."""
+    lines = [clean(x) for x in text.splitlines() if clean(x)]
+    prof: dict[str, Any] = {}
+    def looks_like_data(x: str) -> bool:
+        return bool(rating_from(x)[0] is not None or RE_ADDRESS.search(x) or re.search(r"\b\d{1,2}[:.]\d{2}\b", x)
+                    or (phone_from(x) and len(re.sub(r"\D", "", x)) >= 7) or re.fullmatch(r"[\d\s,.()]+", x))
+    prof["name"] = name or next((x for x in lines if not PROFILE_UI_WORDS.match(x) and not looks_like_data(x)
+                                 and 2 < len(x) < 90), "")
+    prof["rating"], prof["review_count"] = rating_from(text)
+    joined = "\n".join(lines)
+    m = RE_ADDRESS.search(joined)
+    prof["address"] = f"{m.group(1).strip()}, {m.group(2)} {m.group(3).strip()}" if m else ""
+    prof["phone"] = ""
+    for line in lines:
+        if RE_ADDRESS.search(line) or re.search(r"\b\d{1,2}[:.]\d{2}\b", line) or DATE_LIKE.search(line):
+            continue
+        ph = phone_from(line)
+        if ph and len(re.sub(r"\D", "", ph)) >= 7:
+            prof["phone"] = ph
+            break
+    prof["website"] = ""
+    for m in RE_WEBSITE.finditer(joined):
+        cand = m.group(1)
+        if not re.match(r"(?:https?://|www\.)", cand, re.I) and cand.split("/")[0] != cand.split("/")[0].lower():
+            continue                                   # "St.Ingbert" is a town, not a domain
+        if NOT_WEBSITE_SUFFIX.search(m.group(1)) or not re.search(r"[a-z]{2,}$", m.group(1).split("/")[0].split(".")[-1], re.I):
+            continue
+        site = website_from(m.group(1))
+        if site and not any(k in site for k in SOCIAL):
+            prof["website"] = site
+            break
+    prof["hours"] = hours_from_text(lines)
+    prof["category"] = ""
+    for i, line in enumerate(lines):
+        if rating_from(line)[0] is not None:
+            for nxt in lines[i + 1:i + 4]:
+                if 2 < len(nxt) < 45 and not re.search(r"\d|€", nxt) and not PROFILE_UI_WORDS.match(nxt) \
+                        and nxt != prof["name"]:
+                    prof["category"] = nxt.split("·")[0].strip()
+                    break
+            break
+    m = re.search(r"(?:^|\s)(€{1,4})(?:\s|$|·)|Preis(?:niveau|e)?:?\s*([\d€\s–-]+€)", joined)
+    prof["price_level"] = (m.group(1) or m.group(2) or "").strip() if m else ""
+    social = {}
+    for m in re.finditer(r"https?://[^\s]+", joined):
+        for key, label in SOCIAL.items():
+            if key in m.group(0).lower() and label not in social:
+                social[label] = m.group(0).rstrip(".,)")
+    prof["social"] = social
+    services = []
+    for i, line in enumerate(lines):
+        if re.match(r"^(Leistungen|Dienstleistungen|Services|Angebote)$", line, re.I):
+            for nxt in lines[i + 1:i + 25]:
+                if PROFILE_UI_WORDS.match(nxt) or len(nxt) > 80 or re.match(r"^(Info|Rezensionen|Fotos)$", nxt):
+                    break
+                services.append(nxt)
+            break
+    prof["services"] = services
+    return prof
+
+
+def profile_from_rendered(data: dict[str, Any]) -> dict[str, Any]:
+    """The Playwright result → profile fields; the structured attributes win, the page text fills gaps."""
+    text = str(data.get("text") or "")
+    prof = profile_from_text(text, clean(str(data.get("name") or "")))
+    address = clean(re.sub(r"^(Adresse|Address)\s*:\s*", "", str(data.get("address") or ""), flags=re.I))
+    if address:
+        prof["address"] = address
+    phone = str(data.get("phone") or "")
+    if phone.startswith("phone:tel:"):
+        tel = phone.split("phone:tel:", 1)[1]
+        # the number as the profile writes it ("0621 524324") when it is the same number
+        if digits(prof.get("phone") or "") != digits(tel):
+            prof["phone"] = tel
+    site = website_from(data.get("website"))
+    if site:
+        prof["website"] = site
+    if data.get("category"):
+        prof["category"] = clean(str(data["category"]))
+    hours = normalize_hours([*(data.get("labels") or []), *(data.get("rows") or [])])
+    if hours:
+        prof["hours"] = hours
+    if prof.get("rating") is None:
+        for label in data.get("labels") or []:
+            r, n = rating_from(label)
+            if r is not None:
+                prof["rating"], prof["review_count"] = r, n
+                break
+            m = re.match(r"([1-5][,.]\d)\s*Sterne", label)
+            if m:
+                prof["rating"] = float(m.group(1).replace(",", "."))
+    prof["photos"] = [{"src": u} for u in data.get("images") or []]
+    return prof
+
+
+def places_api_profile(query: str, place: dict[str, Any], key: str, verbose: bool) -> dict[str, Any] | None:
+    """Places API (New) Text Search — Google's own interface for business data. The key never appears in logs."""
+    fields = ("places.id,places.displayName,places.formattedAddress,places.nationalPhoneNumber,"
+              "places.internationalPhoneNumber,places.regularOpeningHours,places.websiteUri,places.rating,"
+              "places.userRatingCount,places.googleMapsUri,places.primaryTypeDisplayName,places.types,"
+              "places.priceLevel,places.photos,places.businessStatus")
+    if place.get("place_id"):
+        # The link names the place exactly — Place Details instead of a text search.
+        req = urllib.request.Request(
+            f"https://places.googleapis.com/v1/places/{urllib.parse.quote(place['place_id'])}?languageCode=de",
+            headers={"X-Goog-Api-Key": key, "X-Goog-FieldMask": fields.replace("places.", "")})
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+                found = json.loads(resp.read(2 * 1024 * 1024).decode("utf-8"))
+            return place_from_api(found)
+        except urllib.error.HTTPError as exc:
+            log(f"  ! Places API (details) answered {exc.code} — falling back to the text search", verbose)
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+            log(f"  ! Places API: {str(exc).replace(key, '***')}", verbose)
+    body: dict[str, Any] = {"textQuery": query, "languageCode": "de", "regionCode": "DE", "pageSize": 1}
+    if "lat" in place:
+        body["locationBias"] = {"circle": {"center": {"latitude": place["lat"], "longitude": place["lng"]},
+                                           "radius": 500.0}}
+    req = urllib.request.Request("https://places.googleapis.com/v1/places:searchText",
+                                 data=json.dumps(body).encode(), method="POST",
+                                 headers={"Content-Type": "application/json", "X-Goog-Api-Key": key,
+                                          "X-Goog-FieldMask": fields})
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+            data = json.loads(resp.read(2 * 1024 * 1024).decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        log(f"  ! Places API answered {exc.code} — check the key and that 'Places API (New)' is enabled", verbose)
+        return None
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        log(f"  ! Places API: {str(exc).replace(key, '***')}", verbose)
+        return None
+    places = data.get("places") or []
+    return place_from_api(places[0]) if places else None
+
+
+def place_from_api(p: dict[str, Any]) -> dict[str, Any]:
+    hours = normalize_hours((p.get("regularOpeningHours") or {}).get("weekdayDescriptions") or [])
+    return {
+        "name": (p.get("displayName") or {}).get("text", ""),
+        "address": p.get("formattedAddress", "").replace(", Deutschland", "").replace(", Germany", ""),
+        "phone": p.get("nationalPhoneNumber") or p.get("internationalPhoneNumber") or "",
+        "website": website_from(p.get("websiteUri")),
+        "hours": hours,
+        "rating": p.get("rating"),
+        "review_count": p.get("userRatingCount"),
+        "category": (p.get("primaryTypeDisplayName") or {}).get("text", ""),
+        "types": p.get("types") or [],
+        "price_level": p.get("priceLevel", ""),
+        "business_status": p.get("businessStatus", ""),
+        "maps_url": p.get("googleMapsUri", ""),
+        "place_id": p.get("id", ""),
+        # Photo references only — the author attributions (people's names) are not kept.
+        "photos": [{"ref": ph.get("name"), "width": ph.get("widthPx")} for ph in (p.get("photos") or [])[:20]
+                   if ph.get("name")],
+        "services": [],
+        "social": {},
+    }
+
+
+def renderable(url: str) -> bool:
+    """Only Google's own pages are opened in the browser — an unwrapped redirect to a local host never is."""
+    parts = urllib.parse.urlsplit(url)
+    host = parts.netloc.lower().split("@")[-1].split(":")[0]
+    return parts.scheme in ("http", "https") and is_google_link(url) and (
+        host in GOOGLE_SHORT_HOSTS or bool(RE_GOOGLE_HOST.match(host)) or host.startswith("maps.google.")) \
+        and public_host(parts.netloc)
+
+
+def render_profile(url: str, verbose: bool) -> dict[str, Any] | None:
+    node = shutil.which("node")
+    if not node:
+        log("  ○ node not found — the profile cannot be rendered here", verbose)
+        return None
+    if not os.environ.get("OC_CHROMIUM") and Path("/opt/pw-browsers/chromium").exists():
+        os.environ["OC_CHROMIUM"] = "/opt/pw-browsers/chromium"
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "profile.cjs"
+        path.write_text(RENDER_PROFILE_JS, encoding="utf-8")
+        try:
+            res = subprocess.run([node, str(path), url], capture_output=True, text=True, timeout=120,
+                                 env=os.environ.copy())
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            log(f"  ! rendering the profile failed: {exc}", verbose)
+            return None
+    if res.returncode == 3:
+        log("  ○ playwright not installed — the profile cannot be rendered here", verbose)
+        return None
+    if res.returncode != 0:
+        log(f"  ! rendering the profile failed: {res.stderr.strip()[:200]}", verbose)
+        return None
+    try:
+        return json.loads(res.stdout)
+    except ValueError:
+        return None
+
+
+def profile_link(profile: dict[str, Any]) -> str:
+    """The link the new site shows for the profile: stable ids first, then the user's share link."""
+    place = profile.get("place") or {}
+    if place.get("cid"):
+        return f"https://maps.google.com/?cid={place['cid']}"
+    if place.get("place_id"):
+        return f"https://www.google.com/maps/place/?q=place_id:{place['place_id']}"
+    inp = profile.get("input_url", "")
+    if urllib.parse.urlsplit(inp).netloc.lower() in GOOGLE_SHORT_HOSTS:
+        return inp
+    return profile.get("maps_url") or inp
+
+
+def profile_findings(profile: dict[str, Any]) -> list[dict[str, str]]:
+    findings = []
+    if not profile.get("website"):
+        findings.append({"severity": "high", "topic": "presence",
+                         "finding": "Keine eigene Webseite — Kunden finden nur das Google-Profil. Nach dem Go-live die "
+                                    "neue Adresse im Profil eintragen."})
+        findings.append({"severity": "high", "topic": "legal",
+                         "finding": "Kein Impressum und keine Datenschutzerklärung vorhanden — die neue Seite braucht "
+                                    "beides (§ 5 DDG, Art. 13 DSGVO); Angaben beim Betreiber erfragen."})
+    for field, label in (("hours", "Öffnungszeiten"), ("phone", "Telefonnummer"), ("address", "Anschrift")):
+        if not profile.get(field):
+            findings.append({"severity": "medium", "topic": "profile",
+                             "finding": f"{label} im Google-Profil nicht gefunden — im Profil nachtragen oder erfragen."})
+    if len(profile.get("photos") or []) < 5:
+        findings.append({"severity": "low", "topic": "profile",
+                         "finding": "Kaum Fotos im Profil — für die neue Seite eigene Fotos (Salon, Team, Arbeiten) "
+                                    "einplanen."})
+    if profile.get("business_status") and profile["business_status"] != "OPERATIONAL":
+        findings.append({"severity": "high", "topic": "profile",
+                         "finding": f"Google führt den Betrieb als {profile['business_status']} — vor dem Bau klären."})
+    return findings
+
+
+def read_profile(link: str, out_dir: Path, verbose: bool, render: bool = True, text_file: str | None = None,
+                 json_file: str | None = None, name: str = "", images: bool = True, max_images: int = 12,
+                 api_key: str = "", resolve: bool = True) -> dict[str, Any]:
+    """A Google link → profile.json: resolved target, place ids, every field with where it came from."""
+    hops = [link]
+    final = link
+    if resolve and not json_file:
+        final, hops = resolve_google_link(link, verbose)
+    place = parse_google_url(final)
+    profile: dict[str, Any] = {}
+    via = ""
+    if json_file:
+        rendered = read_json(Path(json_file))
+        final = rendered.get("url") or final
+        place = {**parse_google_url(final), **place}
+        profile, via = profile_from_rendered(rendered), "browser (JSON)"
+    elif text_file:
+        profile, via = profile_from_text(Path(text_file).read_text(encoding="utf-8"), name), "browser (Text)"
+    else:
+        if api_key:
+            query = " ".join(x for x in [place.get("name") or name] if x) or final
+            api = places_api_profile(query, place, api_key, verbose)
+            if api:
+                profile, via = api, "Places API"
+                if api.get("place_id"):
+                    place["place_id"] = api["place_id"]
+        if not profile and render and not renderable(final):
+            log(f"  ! {final} is neither a Google Maps page nor a public host — not opened in the browser", verbose)
+        elif not profile and render:
+            rendered = render_profile(final, verbose)
+            if rendered and (rendered.get("name") or rendered.get("text")):
+                final = rendered.get("url") or final
+                place = {**place, **{k: v for k, v in parse_google_url(final).items() if k not in place}}
+                profile, via = profile_from_rendered(rendered), "browser (Playwright)"
+    if not profile:
+        raise SystemExit(
+            "[redesign] the Google profile could not be read here (no network to Google, consent wall or no "
+            "Playwright). Open the link in a browser, copy the whole profile panel (name, rating, address, hours, "
+            f"phone, website) into profile.txt and run: redesign.py profile \"{link}\" --from-text profile.txt")
+    if name:
+        profile["name"] = name
+    if not profile.get("name") and place.get("name"):
+        profile["name"] = place["name"]
+    profile.setdefault("maps_url", "")
+    profile["maps_url"] = profile.get("maps_url") or final
+    profile.update({"input_url": link, "resolved_url": final, "hops": hops, "place": place, "via": via,
+                    "retrieved": today()})
+    for key in ("hours", "services", "photos"):
+        profile.setdefault(key, [])
+    profile.setdefault("social", {})
+    profile["link"] = profile_link(profile)
+    profile.pop("place_id", None)
+    # Photos: Google profile pictures may come from customers — downloaded for the review, rights stay to_verify.
+    saved = []
+    if images and profile["photos"]:
+        fetcher = Fetcher(0.3, verbose, respect_robots=False)
+        for ph in profile["photos"][:max_images]:
+            src = ph.get("src")
+            if not src and ph.get("ref") and api_key:
+                src = f"https://places.googleapis.com/v1/{ph['ref']}/media?maxWidthPx=1600&key={api_key}"
+            if not src:
+                continue
+            if "googleusercontent.com" in src:
+                src = re.sub(r"=[swh]\d+[^/]*$", "=s1600", src)
+            info = download(fetcher, src, out_dir / "images", MAX_IMAGE_BYTES)
+            if info:
+                saved.append({"src": ph.get("src") or f"places-photo:{ph.get('ref')}", "alt": "", "region": "profile",
+                              "pages": [], "rights": "to_verify", **info})
+    profile["photos_saved"] = saved
+    profile["findings"] = profile_findings(profile)
+    return profile
+
+
+def site_from_profile(profile: dict[str, Any]) -> dict[str, Any]:
+    """site.json for a business without a website: no pages, the profile is the source."""
+    return {
+        "source_url": profile["link"] if is_url(profile["link"]) else profile["maps_url"],
+        "source_kind": "google_profile",
+        "site": "google-profile",
+        "crawled_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
+        "platform": "Google-Unternehmensprofil (keine eigene Webseite)",
+        "lang": "de",
+        "pages": [],
+        "global_blocks": [],
+        "documents": [],
+        "images": [{"src": p["src"], "alt": "", "region": "profile", "pages": [], "file": p.get("file"),
+                    "rights": "to_verify"} for p in profile.get("photos_saved") or []],
+        "social": dict(profile.get("social") or {}),
+        "external_hosts": {},
+        "brand": {"colors": [], "fonts": [], "google_fonts": False},
+        "broken_links": [],
+        "blocked_by_robots": [],
+        "findings": list(profile.get("findings") or []),
+        "requests": 0,
+        "queued_not_read": 0,
+        "profile": profile,
+    }
+
+
+def run_profile(args: argparse.Namespace) -> int:
+    out = Path(args.out_dir)
+    verbose = not getattr(args, "quiet", False)
+    link = args.url.strip()
+    log(f"[redesign] reading the Google business profile {link}", verbose)
+    profile = read_profile(link, out, verbose, render=not getattr(args, "no_render", False),
+                           text_file=getattr(args, "from_text", None), json_file=getattr(args, "from_json", None),
+                           name=getattr(args, "name", "") or "", images=not getattr(args, "no_images", False),
+                           max_images=min(getattr(args, "max_images", 12), 20),
+                           api_key=os.environ.get(getattr(args, "api_key_env", "GOOGLE_MAPS_API_KEY") or "", ""),
+                           resolve=not getattr(args, "no_resolve", False))
+    write_json(out / "profile.json", profile)
+    site = None
+    website = profile.get("website")
+    if website and not getattr(args, "profile_only", False):
+        log(f"[redesign] the profile names a website — reading {website} too", verbose)
+        try:
+            site = crawl(website, out, getattr(args, "max_pages", 60), getattr(args, "delay", 0.4),
+                         not getattr(args, "no_images", False), getattr(args, "max_images", 60),
+                         not getattr(args, "no_documents", False), not getattr(args, "no_render", False),
+                         not getattr(args, "ignore_robots", False), verbose)
+            site["source_kind"] = "website+google_profile"
+            site["profile"] = profile
+            site["images"] = [*site["images"], *site_from_profile(profile)["images"]]
+            site["findings"] = [*site["findings"], *[f for f in profile["findings"] if f["topic"] == "profile"]]
+        except SystemExit as exc:
+            log(f"  ! {exc} — planning from the profile alone", verbose)
+            profile["findings"].append({"severity": "high", "topic": "presence",
+                                        "finding": f"Die im Profil genannte Webseite {website} ist nicht lesbar."})
+            site = None
+    if site is None:
+        site = site_from_profile(profile)
+    write_json(out / "site.json", site)
+    got = [k for k in ("name", "address", "phone", "hours", "website", "category") if profile.get(k)]
+    missing = [k for k in ("name", "address", "phone", "hours") if not profile.get(k)]
+    rating = f", Google {profile['rating']} ({profile.get('review_count')} Bewertungen)" if profile.get("rating") else ""
+    print(f"[redesign] profile via {profile['via']}: {profile.get('name') or '?'} — {', '.join(got)}{rating}; "
+          f"{len(profile.get('photos_saved') or [])} photos → {out / 'profile.json'}, {out / 'site.json'}")
+    if not website:
+        print("  ○ no website of its own — the plan is built from the profile")
+    if missing:
+        print(f"  ○ missing in the profile: {', '.join(missing)} — open the link in a browser, copy the panel text "
+              f"and add it: redesign.py profile \"{link}\" --from-text profile.txt")
+    return 0
+
+
+def cmd_profile(args: argparse.Namespace) -> int:
+    return run_profile(args)
+
+
+# ─── photos: the business's own pictures + fitting free stock photos ─────────
+#
+# Two sources, each with its origin and rights:
+#   business — pictures of the business itself (Google profile, old site, directories, its social profiles). Shown
+#              only with the operator's consent: rights "consent_required" until `photos consent` records it.
+#   stock    — free photos that fit the trade, the place and the style (Unsplash, Pexels), license documented,
+#              photographer credited. Found via their APIs when UNSPLASH_ACCESS_KEY / PEXELS_API_KEY are set,
+#              otherwise added by hand (`photos add --stock`) after searching the listed queries.
+# `photos select` fills the page slots (hero, intro, services, team, gallery) — the business's own pictures first
+# where the operator agreed, stock where nothing of its own fits.
+
+PHOTO_SLOTS = {"hero": {"orientation": "landscape", "min_width": 1800, "count": 1},
+               "intro": {"orientation": "any", "min_width": 1200, "count": 1},
+               "services": {"orientation": "any", "min_width": 1000, "count": 3},
+               "team": {"orientation": "any", "min_width": 1000, "count": 1},
+               "gallery": {"orientation": "any", "min_width": 1000, "count": 6}}
+# English search terms per industry and slot — stock libraries are tagged in English.
+STOCK_SUBJECTS = {
+    "beauty-salon": {"hero": ["hair salon interior", "hairdresser styling hair"],
+                     "intro": ["hairdresser cutting hair", "hair salon chair mirror"],
+                     "services": ["hair coloring", "haircut scissors comb", "blow dry hair styling"],
+                     "team": ["hairdresser portrait salon"],
+                     "gallery": ["hair salon tools", "hair styling products", "barber chair", "hair wash salon"]},
+    "restaurant": {"hero": ["restaurant interior evening", "chef plating dish"], "intro": ["restaurant table setting"],
+                   "services": ["fresh pasta", "wine glasses dinner", "dessert plate"], "team": ["chef kitchen"],
+                   "gallery": ["restaurant food", "cocktail bar", "restaurant terrace"]},
+    "medical-practice": {"hero": ["modern medical practice reception"], "intro": ["doctor consultation"],
+                         "services": ["medical examination", "stethoscope desk", "physiotherapy"],
+                         "team": ["doctor portrait"], "gallery": ["clinic interior", "medical equipment"]},
+    "law-firm": {"hero": ["law office interior"], "intro": ["lawyer meeting client"],
+                 "services": ["contract signing", "law books", "business meeting"], "team": ["lawyer portrait"],
+                 "gallery": ["office meeting room", "documents desk"]},
+    "tax-advisor": {"hero": ["modern office desk"], "intro": ["financial advisor meeting"],
+                    "services": ["calculator documents", "laptop spreadsheet", "business consultation"],
+                    "team": ["advisor portrait office"], "gallery": ["office interior", "paperwork desk"]},
+    "trades": {"hero": ["craftsman workshop"], "intro": ["carpenter working"],
+               "services": ["electrician work", "plumber tools", "painter wall"], "team": ["craftsman portrait"],
+               "gallery": ["tools workbench", "construction site", "renovation"]},
+    "fitness-studio": {"hero": ["gym interior"], "intro": ["personal trainer"],
+                       "services": ["weight training", "yoga class", "group fitness"], "team": ["fitness coach portrait"],
+                       "gallery": ["gym equipment", "workout", "stretching"]},
+    "hotel": {"hero": ["boutique hotel room"], "intro": ["hotel lobby"],
+              "services": ["hotel breakfast", "hotel bathroom", "hotel reception"], "team": ["hotel staff"],
+              "gallery": ["hotel bed", "hotel terrace", "city view hotel"]},
+}
+DEFAULT_SUBJECTS = {"hero": ["small business storefront"], "intro": ["shop owner"],
+                    "services": ["customer service", "craft detail", "workspace"], "team": ["team portrait"],
+                    "gallery": ["local business", "workspace detail"]}
+STOCK_LICENSES = {"unsplash": ("Unsplash License", "https://unsplash.com/license"),
+                  "pexels": ("Pexels License", "https://www.pexels.com/license/")}
+STYLE_WORDS = {"modern": "modern", "hell": "bright", "minimal": "minimal", "elegant": "elegant", "premium": "luxury",
+               "luxus": "luxury", "warm": "warm", "natürlich": "natural", "jung": "young", "klassisch": "classic",
+               "vintage": "vintage", "urban": "urban", "gemütlich": "cozy", "familiär": "friendly"}
+
+
+def stock_queries(industry: str | None, wishes: str, city: str, extra: list[str]) -> dict[str, list[str]]:
+    """Per slot: the trade's subjects, sharpened by the wished style; the place adds a local query to the gallery."""
+    subjects = STOCK_SUBJECTS.get(industry or "", DEFAULT_SUBJECTS)
+    low = blueprint.norm(wishes) if wishes else ""
+    style = next((en for de, en in STYLE_WORDS.items() if de in low), "")
+    out = {}
+    for slot, terms in subjects.items():
+        out[slot] = [f"{style} {t}".strip() if slot in ("hero", "intro") and style else t for t in terms]
+    if city:
+        out["gallery"] = [*out["gallery"], city]
+    if extra:
+        out["gallery"] = [*out["gallery"], *extra]
+    return out
+
+
+def _api_json(url: str, headers: dict[str, str], secret: str, verbose: bool) -> dict[str, Any] | None:
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **headers})
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+            return json.loads(resp.read(4 * 1024 * 1024).decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        log(f"  ! {urllib.parse.urlsplit(url).netloc} answered {exc.code} — check the API key", verbose)
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        log(f"  ! {urllib.parse.urlsplit(url).netloc}: {str(exc).replace(secret, '***') if secret else exc}", verbose)
+    return None
+
+
+def unsplash_search(query: str, key: str, orientation: str, verbose: bool) -> list[dict[str, Any]]:
+    params = {"query": query, "per_page": 20, "content_filter": "high"}
+    if orientation != "any":
+        params["orientation"] = orientation
+    data = _api_json("https://api.unsplash.com/search/photos?" + urllib.parse.urlencode(params),
+                     {"Authorization": f"Client-ID {key}", "Accept-Version": "v1"}, key, verbose) or {}
+    out = []
+    for r in data.get("results") or []:
+        out.append({"provider": "unsplash", "id": f"unsplash-{r.get('id')}", "query": query,
+                    "width": r.get("width") or 0, "height": r.get("height") or 0,
+                    "description": clean(" ".join(x for x in [r.get("description") or "", r.get("alt_description") or ""] if x)),
+                    "download": (r.get("urls") or {}).get("full") or (r.get("urls") or {}).get("regular"),
+                    "download_location": (r.get("links") or {}).get("download_location"),
+                    "source_url": (r.get("links") or {}).get("html"),
+                    "credit": {"photographer": (r.get("user") or {}).get("name"),
+                               "profile": ((r.get("user") or {}).get("links") or {}).get("html")}})
+    return out
+
+
+def pexels_search(query: str, key: str, orientation: str, verbose: bool) -> list[dict[str, Any]]:
+    params = {"query": query, "per_page": 20, "locale": "de-DE"}
+    if orientation != "any":
+        params["orientation"] = orientation
+    data = _api_json("https://api.pexels.com/v1/search?" + urllib.parse.urlencode(params),
+                     {"Authorization": key}, key, verbose) or {}
+    out = []
+    for r in data.get("photos") or []:
+        out.append({"provider": "pexels", "id": f"pexels-{r.get('id')}", "query": query,
+                    "width": r.get("width") or 0, "height": r.get("height") or 0,
+                    "description": clean(r.get("alt") or ""),
+                    "download": (r.get("src") or {}).get("large2x") or (r.get("src") or {}).get("original"),
+                    "source_url": r.get("url"),
+                    "credit": {"photographer": r.get("photographer"), "profile": r.get("photographer_url")}})
+    return out
+
+
+def photo_score(photo: dict[str, Any], slot: str, terms: list[str]) -> float:
+    """How well a photo fits a slot: its words against the slot's terms, size and orientation."""
+    spec = PHOTO_SLOTS[slot]
+    words = set(re.findall(r"[a-zäöüß]{3,}", f"{photo.get('description', '')} {photo.get('query', '')}".lower()))
+    wanted = set(re.findall(r"[a-zäöüß]{3,}", " ".join(terms).lower()))
+    score = 3.0 * len(words & wanted) / max(1, len(wanted) ** 0.5)
+    w, h = photo.get("width") or 0, photo.get("height") or 0
+    if w and w < spec["min_width"]:
+        score -= 2
+    if spec["orientation"] == "landscape" and w and h:
+        score += 1.5 if w / h >= 1.3 else -2
+    if photo.get("query") in terms:
+        score += 2
+    if photo.get("kind") == "business":
+        score += 10 if photo.get("rights") == "consent_given" else 0.5  # own photos first, once agreed
+    return round(score, 2)
+
+
+def select_photos(manifest: dict[str, Any]) -> dict[str, list[str]]:
+    """Fill every slot once, best fit first; a photo is used in one slot only."""
+    pool = [*manifest.get("business", []), *manifest.get("stock", [])]
+    used: set[str] = set()
+    selection: dict[str, list[str]] = {}
+    queries = manifest.get("queries") or {}
+    for slot, spec in PHOTO_SLOTS.items():
+        terms = queries.get(slot) or []
+        ranked = sorted((p for p in pool if p["id"] not in used and p.get("rights") != "excluded"),
+                        key=lambda p: -photo_score(p, slot, terms))
+        chosen = [p["id"] for p in ranked[:spec["count"]]]
+        used.update(chosen)
+        selection[slot] = chosen
+    return selection
+
+
+def business_photos_from(site: dict[str, Any]) -> list[dict[str, Any]]:
+    """The business's own pictures already read: Google profile photos and images of the old website."""
+    out = []
+    seen = set()
+    for img in site.get("images") or []:
+        src = img.get("src")
+        if not src or src in seen or re.search(r"logo|icon|favicon|sprite", f"{src} {img.get('alt', '')}", re.I):
+            continue
+        seen.add(src)
+        origin = "Google-Profil" if img.get("region") == "profile" else "alte Webseite"
+        out.append({"kind": "business", "id": f"business-{hashlib.sha1(src.encode()).hexdigest()[:10]}",
+                    "origin": origin, "src": src, "file": img.get("file"),
+                    "source_url": ((site.get("profile") or {}).get("link") if origin == "Google-Profil" else "")
+                    or site.get("source_url"),
+                    "description": img.get("alt", ""), "width": 0, "height": 0,
+                    "rights": "consent_required",
+                    "note": "Profilfotos stammen teils von Kunden — nur Fotos des Betriebs mit dessen Einwilligung"
+                            if origin == "Google-Profil" else "Bild der alten Seite — gehört es dem Betreiber?"})
+    return out
+
+
+def photos_manifest_path(out: Path) -> Path:
+    return out / "photos.json"
+
+
+def load_manifest(out: Path) -> dict[str, Any]:
+    path = photos_manifest_path(out)
+    return read_json(path) if path.exists() else {"business": [], "stock": [], "queries": {}, "selection": {}}
+
+
+def save_manifest(out: Path, manifest: dict[str, Any]) -> None:
+    manifest["selection"] = select_photos(manifest)
+    manifest["rules"] = [
+        "Fotos des Betriebs (Google-Profil, alte Seite, Verzeichnisse, Social Media) nur mit Einwilligung des Betreibers "
+        "zeigen; Fotos von Kunden aus dem Google-Profil nie ohne deren Erlaubnis.",
+        "Erkennbare Personen nur mit deren Einwilligung (KUG § 22, Art. 6 DSGVO).",
+        "Stockfotos nur aus Quellen mit freier Lizenz (Unsplash License, Pexels License), Fotograf wird genannt.",
+        "Keine Fotos aus Bewertungen, keine Wasserzeichen, keine Bilder anderer Betriebe.",
+    ]
+    write_json(photos_manifest_path(out), manifest)
+
+
+def cmd_photos(args: argparse.Namespace) -> int:
+    out = Path(args.out_dir)
+    verbose = not args.quiet
+    manifest = load_manifest(out)
+    site = read_json(out / "site.json") if (out / "site.json").exists() else {}
+    facts = read_json(out / "facts.json") if (out / "facts.json").exists() else {"facts": []}
+
+    if args.action == "collect":
+        known = {p["id"] for p in manifest["business"]}
+        manifest["business"] += [p for p in business_photos_from(site) if p["id"] not in known]
+        industry = args.industry or (choose_blueprints(site, facts, None, args.wishes, None)["industry"] if site else None)
+        address = first(facts.get("facts") or [], "Anschrift")
+        city = re.sub(r"^\d{5}\s+", "", address.split(",")[-1].strip()) if address else ""
+        manifest["queries"] = stock_queries(industry, args.wishes, city, args.query or [])
+        manifest["industry"] = industry
+        keys = {"unsplash": os.environ.get("UNSPLASH_ACCESS_KEY", ""), "pexels": os.environ.get("PEXELS_API_KEY", "")}
+        have = {p["id"] for p in manifest["stock"]}
+        found = 0
+        for slot, terms in manifest["queries"].items():
+            orient = PHOTO_SLOTS[slot]["orientation"]
+            for term in terms:
+                results: list[dict[str, Any]] = []
+                if keys["unsplash"]:
+                    results += unsplash_search(term, keys["unsplash"], orient, verbose)[:args.per_query]
+                if keys["pexels"]:
+                    results += pexels_search(term, keys["pexels"], orient, verbose)[:args.per_query]
+                for r in results:
+                    if r["id"] in have or not r.get("download"):
+                        continue
+                    have.add(r["id"])
+                    name, link = STOCK_LICENSES[r["provider"]]
+                    manifest["stock"].append({"kind": "stock", **r, "slot_hint": slot,
+                                              "license": {"name": name, "url": link}, "rights": "free_license"})
+                    found += 1
+        manifest["searches"] = {
+            "business": [
+                "Google-Profil (Fotos des Inhabers, nicht die von Kunden)",
+                "Branchenverzeichnisse: Gelbe Seiten, Das Örtliche, 11880, golocal, Treatwell/Planity (Firmenfotos)",
+                "Social-Media-Profile des Betriebs (Instagram, Facebook) aus facts.json",
+            ],
+            "stock": [f"https://unsplash.com/s/photos/{urllib.parse.quote(t.replace(' ', '-'))}" for ts in
+                      manifest["queries"].values() for t in ts][:12]
+            + [f"https://www.pexels.com/de-de/suche/{urllib.parse.quote(t)}/" for t in
+               (manifest["queries"].get("hero") or [])[:2]],
+        }
+        save_manifest(out, manifest)
+        print(f"[redesign] photos: {len(manifest['business'])} of the business (consent required), {found} new stock "
+              f"photos ({', '.join(k for k, v in keys.items() if v) or 'no API key — add them by hand'}) → "
+              f"{photos_manifest_path(out)}")
+        if not any(keys.values()):
+            print("  ○ set UNSPLASH_ACCESS_KEY or PEXELS_API_KEY for automatic stock search, or open the listed "
+                  "searches and add photos: redesign.py photos add --stock --url … --source-url … --license unsplash")
+        print("  ○ search the business's own photos in directories and its social profiles and add them: "
+              "redesign.py photos add --url … --source-url … --origin \"Instagram\"")
+        return 0
+
+    if args.action == "add":
+        if not args.url or not is_url(args.source_url or ""):
+            print("[redesign] photos add needs --url (the image) and --source-url (the page it is shown on)",
+                  file=sys.stderr)
+            return 2
+        pid = f"{'stock' if args.stock else 'business'}-{hashlib.sha1(args.url.encode()).hexdigest()[:10]}"
+        entry: dict[str, Any] = {"id": pid, "src": args.url, "download": args.url, "source_url": args.source_url,
+                                 "description": args.description or "", "width": args.width or 0,
+                                 "height": args.height or 0, "query": args.slot_query or ""}
+        if args.stock:
+            if args.license not in STOCK_LICENSES:
+                print(f"[redesign] --license must be one of {', '.join(STOCK_LICENSES)} for stock photos",
+                      file=sys.stderr)
+                return 2
+            name, link = STOCK_LICENSES[args.license]
+            entry.update({"kind": "stock", "provider": args.license, "license": {"name": name, "url": link},
+                          "rights": "free_license", "credit": {"photographer": args.credit or "", "profile": ""}})
+            bucket = "stock"
+        else:
+            entry.update({"kind": "business", "origin": args.origin or "Verzeichnis/Social Media",
+                          "rights": "consent_required",
+                          "note": "Foto des Betriebs — nur mit Einwilligung des Betreibers zeigen"})
+            bucket = "business"
+        manifest[bucket] = [p for p in manifest[bucket] if p["id"] != pid] + [entry]
+        save_manifest(out, manifest)
+        print(f"[redesign] added {pid} ({entry['rights']})")
+        return 0
+
+    if args.action == "consent":
+        ids = set(args.ids or [])
+        if not args.note:
+            print("[redesign] photos consent needs --note (who agreed, when)", file=sys.stderr)
+            return 2
+        hit = 0
+        for p in manifest["business"]:
+            if not ids or p["id"] in ids:
+                p["rights"] = "consent_given"
+                p["consent"] = {"note": args.note, "recorded": today()}
+                hit += 1
+        save_manifest(out, manifest)
+        print(f"[redesign] consent recorded for {hit} photo(s)")
+        return 0
+
+    if args.action == "exclude":
+        for p in [*manifest["business"], *manifest["stock"]]:
+            if p["id"] in set(args.ids or []):
+                p["rights"] = "excluded"
+        save_manifest(out, manifest)
+        print("[redesign] excluded")
+        return 0
+
+    if args.action == "download":
+        fetcher = Fetcher(0.2, verbose, respect_robots=False)
+        n = 0
+        chosen = {i for ids in load_manifest(out).get("selection", {}).values() for i in ids}
+        for p in manifest["stock"]:
+            if p["id"] in chosen and not p.get("file") and p.get("download"):
+                if p.get("download_location") and os.environ.get("UNSPLASH_ACCESS_KEY"):
+                    # Unsplash's API guidelines: report each download.
+                    _api_json(p["download_location"], {"Authorization": f"Client-ID {os.environ['UNSPLASH_ACCESS_KEY']}"},
+                              os.environ["UNSPLASH_ACCESS_KEY"], False)
+                info = download(fetcher, p["download"], out / "images" / "stock", MAX_IMAGE_BYTES)
+                if info:
+                    p["file"] = info["file"]
+                    n += 1
+        save_manifest(out, manifest)
+        print(f"[redesign] {n} stock photos downloaded to {out / 'images' / 'stock'}")
+        return 0
+
+    # show
+    sel = manifest.get("selection") or select_photos(manifest)
+    by_id = {p["id"]: p for p in [*manifest["business"], *manifest["stock"]]}
+    for slot, ids in sel.items():
+        for i in ids:
+            p = by_id.get(i, {})
+            print(f"{slot:9} {i:22} {p.get('rights', ''):17} {p.get('source_url', '')}")
+    return 0
+
+
+def check_photos(manifest: dict[str, Any]) -> list[str]:
+    """Every photo has its origin; stock has a free license and a credit; the business's own need consent."""
+    errors = []
+    for p in manifest.get("stock") or []:
+        if (p.get("license") or {}).get("name") not in {n for n, _ in STOCK_LICENSES.values()}:
+            errors.append(f"photo {p.get('id')}: stock photo without a free license (Unsplash/Pexels)")
+        if not is_url(p.get("source_url")):
+            errors.append(f"photo {p.get('id')}: source_url missing")
+    for p in manifest.get("business") or []:
+        if not p.get("source_url"):
+            errors.append(f"photo {p.get('id')}: where was the business's photo found? (source_url)")
+        if p.get("rights") == "consent_given" and not (p.get("consent") or {}).get("note"):
+            errors.append(f"photo {p.get('id')}: consent without a note (who agreed, when)")
+    return errors
+
+
+# ─── direct connection to the Google business profile (admin module) ──────────
+#
+# Without the operator's approval only reading works (Places API with our key). Writing — opening hours, posts,
+# review replies, photos — needs the operator to grant access via OAuth (scope business.manage) and Google to
+# approve the Cloud project for the Business Profile APIs (quota is 0 until then).
+
+GBP_FEATURE = "google-profile"
+GBP_SCOPE = "https://www.googleapis.com/auth/business.manage"
+RE_GOOGLE_SECRET = re.compile(r"GOCSPX-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}")
+
+
+def google_profile_module(link: str, known: bool) -> dict[str, Any]:
+    """The spec parts of the Google profile connection: feature, its features, criteria, integration notes."""
+    profile_link = link or "<Link zum Google-Profil>"
+    return {
+        "feature": GBP_FEATURE,
+        "module_features": [
+            "Öffentliche Seite: Öffnungszeiten, Bewertungsschnitt und -anzahl aus dem Google-Profil (Places API, "
+            "serverseitig mit GOOGLE_MAPS_API_KEY, höchstens 30 Tage zwischengespeichert, Google als Quelle "
+            "genannt); ohne Schlüssel oder bei Ausfall die eigenen Daten aus der Verwaltung",
+            "Link „Auf Google ansehen / bewerten“ zum Profil, keine Bewertungstexte auf der Seite",
+            "Verwaltung › Google-Profil: Verbindungsstatus, Button „Mit Google verbinden“ (OAuth, Scope "
+            "business.manage, Einwilligung des Inhabers), Trennen jederzeit",
+            "Mit Freigabe: Öffnungszeiten und Sonderöffnungszeiten (Feiertage, Urlaub) in der Verwaltung pflegen und "
+            "an Google übertragen (Business Information API, locations.patch)",
+            "Mit Freigabe: Beiträge und Angebote veröffentlichen (Local Posts), neue Bewertungen anzeigen und "
+            "beantworten (Reviews), Fotos hochladen, Kennzahlen (Aufrufe, Anrufe, Routen) anzeigen",
+            "Änderungen werden als Aufträge gespeichert (ausstehend/übertragen/fehlgeschlagen mit Grund) und erneut "
+            "versucht; Google-Limit 10 Änderungen pro Minute und Profil",
+            "OAuth-Token verschlüsselt in der Datenbank, Client-ID/Secret nur aus der Umgebung, Protokoll jeder "
+            "Übertragung im Audit-Log",
+        ],
+        "criteria": [
+            {"priority": "must", "title": "Opening hours on the website match the business data and link the Google profile",
+             "verification": "e2e", "start": "/", "requires_auth": False,
+             "steps": ["Open the front page", "Scroll to the opening hours"],
+             "expected": ["Every weekday from the business data is listed with its hours",
+                          f"A link 'Auf Google ansehen' points to {profile_link}"]},
+            {"priority": "must", "title": "Admin shows the Google profile connection and starts the owner's consent",
+             "verification": "e2e", "start": "/admin/google-profil", "requires_auth": True,
+             "steps": ["Log in as the owner", "Open 'Google-Profil' in the admin navigation"],
+             "expected": ["Text 'Nicht verbunden' is visible",
+                          "Button 'Mit Google verbinden' links to accounts.google.com with scope business.manage"]},
+            {"priority": "must", "title": "Changed opening hours are queued for transfer to Google",
+             "verification": "api", "requires_auth": True,
+             "steps": ["As the owner, PUT /api/admin/opening-hours with Saturday 08:00–14:00",
+                       "GET /api/admin/google-profile/sync-jobs"],
+             "expected": ["Status 200 for the change",
+                          "A sync job for the opening hours with status 'pending' or 'not_connected' is listed"]},
+            {"priority": "should", "title": "Rating summary shows Google's average and count without review texts",
+             "verification": "e2e", "start": "/", "requires_auth": False,
+             "steps": ["Open the front page with cached Places data (rating 4.7, 38 reviews)"],
+             "expected": ["Text '4,7' and '38 Google-Bewertungen' is visible",
+                          "No reviewer name and no review text is shown"]},
+        ],
+        "integration": {
+            "connectable": [
+                "Google-Unternehmensprofil lesend (Places API): Öffnungszeiten, Bewertungsschnitt, Fotos — nur ein "
+                "API-Schlüssel, keine Freigabe des Inhabers nötig",
+                "Google-Unternehmensprofil schreibend (Business Profile APIs, OAuth business.manage): Öffnungszeiten, "
+                "Beiträge, Antworten auf Bewertungen, Fotos, Kennzahlen — nach Freigabe des Inhabers und Zulassung des "
+                "Google-Cloud-Projekts",
+            ],
+            "not_possible": [
+                "Bewertungen löschen oder bearbeiten — nur antworten oder bei Google melden",
+                "Profil ohne Freigabe des Inhabers ändern",
+            ],
+        },
+        "section": {
+            "profile_link": link or None,
+            "profile_known": known,
+            "read_without_consent": ["Öffnungszeiten", "Bewertungsschnitt und Anzahl", "Fotos", "Anschrift, Telefon",
+                                     "Kategorie"],
+            "after_owner_consent": ["Öffnungszeiten und Sonderöffnungszeiten ändern", "Beiträge/Angebote veröffentlichen",
+                                    "Bewertungen lesen und beantworten", "Fotos hochladen",
+                                    "Kennzahlen (Aufrufe, Anrufe, Routen, Webseiten-Klicks)"],
+            "apis": {"read": "Places API (New) — Place Details mit place_id",
+                     "write": "Business Profile APIs: Account Management, Business Information (locations.patch), "
+                              "v4 localPosts / reviews / media, Performance"},
+            "oauth_scope": GBP_SCOPE,
+            "env": ["GOOGLE_MAPS_API_KEY", "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"],
+            "operator_steps": [
+                "Google-Cloud-Projekt anlegen, Places API (New) aktivieren, API-Schlüssel auf die Server-IP beschränken",
+                "Zugang zu den Business Profile APIs beantragen (Prüfung bis 14 Tage, vorher Kontingent 0)",
+                "OAuth-Zustimmungsbildschirm einrichten (sensibler Scope business.manage)",
+                "Inhaber meldet sich in der Verwaltung mit dem Google-Konto an, das das Profil verwaltet",
+            ],
+            "rules": "Keine Bewertungstexte oder Namen von Bewertenden auf der Seite; Places-Daten höchstens 30 Tage "
+                     "zwischenspeichern und Google als Quelle nennen; Schlüssel und Secrets nie im Code.",
+        },
+    }
+
+
+def add_google_profile(draft: dict[str, Any], module: dict[str, Any]) -> None:
+    """Adds the module to a draft spec: feature, its features, criteria with continuing ids, integrations."""
+    if module["feature"] not in draft["features"]:
+        draft["features"].append(module["feature"])
+    draft.setdefault("module_features", {})[module["feature"]] = module["module_features"]
+    crits = draft.setdefault("acceptance_criteria", [])
+    used = [int(c["id"][3:]) for c in crits if re.fullmatch(r"AC-\d+", str(c.get("id", "")))]
+    nxt = max(used, default=0) + 1
+    for i, c in enumerate(module["criteria"]):
+        crits.append({"id": f"AC-{nxt + i:03d}", "feature": module["feature"],
+                      "source": f"redesign:{module['feature']}/{i}", **c})
+    integ = draft.setdefault("integrations", {"connectable": [], "export_only": [], "not_possible": []})
+    for key, items in module["integration"].items():
+        integ.setdefault(key, [])
+        integ[key] += [x for x in items if x not in integ[key]]
+    deps = draft.setdefault("production_dependencies", [])
+    for dep in ("google-places", "oauth-google-business-profile"):
+        if dep not in deps:
+            deps.append(dep)
+
 
 
 # ─── facts ────────────────────────────────────────────────────────────────────
@@ -939,7 +2069,8 @@ TEAM_PATHS = re.compile(r"team|ueber-uns|uber-uns|about|mitarbeiter|vorstand|wir
 NOT_NAMES = {"Unser", "Unsere", "Das", "Die", "Der", "Ihr", "Ihre", "Über", "Willkommen", "Team", "Kontakt", "Wir",
              "Herzlich", "Mehr", "Neue", "Neues", "Aktuelle", "Aktuelles", "Termine", "Leistungen", "Praxis", "Kanzlei"}
 FACT_ORDER = ("Firma", "Rechtsform", "Anschrift", "Telefon", "Fax", "E-Mail", "Vertretungsberechtigt", "Registergericht",
-              "Registernummer", "USt-IdNr.", "Steuernummer", "Öffnungszeiten", "Social Media", "Logo", "Leistung",
+              "Registernummer", "USt-IdNr.", "Steuernummer", "Öffnungszeiten", "Social Media", "Kategorie (Google)",
+              "Webseite (laut Profil)", "Logo", "Leistung",
               "Team (laut Webseite)", "Dokument", "Markenfarben", "Schriften")
 
 
@@ -949,7 +2080,8 @@ class FactBook:
         self.keys: set[tuple[str, str]] = set()
         self.retrieved = crawled[:10] if crawled else today()
 
-    def add(self, field: str, value: str, url: str, how: str, show: bool = True, verify: str = "") -> None:
+    def add(self, field: str, value: str, url: str, how: str, show: bool = True, verify: str = "",
+            kind: str = "site", category: str = "") -> None:
         value = clean(value).strip(" ,;|·")
         if not value:
             return
@@ -958,7 +2090,9 @@ class FactBook:
             return
         self.keys.add(key)
         fact = {"field": field, "value": value, "show": show,
-                "source": {"type": "site", "url": url, "retrieved": self.retrieved, "how": how}}
+                "source": {"type": kind, "url": url, "retrieved": self.retrieved, "how": how}}
+        if category:
+            fact["category"] = category
         if verify:
             fact["to_verify"] = verify
         self.facts.append(fact)
@@ -1021,12 +2155,50 @@ def extract_jsonld(book: FactBook, page: dict[str, Any]) -> list[str]:
     return types
 
 
+def extract_profile(book: FactBook, profile: dict[str, Any]) -> None:
+    """Facts from a Google business profile — source type 'profile', the profile link as URL."""
+    url = profile.get("link") or profile.get("maps_url") or profile.get("input_url", "")
+    how = f"Google-Unternehmensprofil ({profile.get('via', '')})"
+    if profile.get("name"):
+        book.add("Firma", profile["name"], url, how, kind="profile")
+    if profile.get("address"):
+        book.add("Anschrift", profile["address"], url, how, kind="profile")
+    if profile.get("phone"):
+        book.add("Telefon", profile["phone"], url, how, kind="profile")
+    if profile.get("hours"):
+        book.add("Öffnungszeiten", "; ".join(profile["hours"]), url, how, kind="profile",
+                 verify="Öffnungszeiten aus dem Google-Profil beim Betreiber bestätigen (Feiertage, Urlaub)")
+    for service in profile.get("services") or []:
+        book.add("Leistung", service, url, how, kind="profile")
+    for label, link in (profile.get("social") or {}).items():
+        book.add("Social Media", f"{label}: {link}", url, how, kind="profile")
+    if url:
+        book.add("Social Media", f"Google-Profil: {url}", url, how, kind="profile")
+    if profile.get("category"):
+        book.add("Kategorie (Google)", profile["category"], url, how, show=False, kind="profile")
+    if profile.get("website"):
+        book.add("Webseite (laut Profil)", profile["website"], url, how, show=False, kind="profile")
+    if profile.get("price_level"):
+        book.add("Preisniveau (Google)", str(profile["price_level"]), url, how, show=False, kind="profile")
+    if profile.get("rating") is not None:
+        book.add("Bewertungen", f"Google: {profile['rating']} ({profile.get('review_count')} Bewertungen)", url, how,
+                 show=False, kind="profile", category="review_summary",
+                 verify="Nur für die Analyse; Bewertungen auf der Seite nur verlinken")
+    if profile.get("photos_saved"):
+        book.add("Fotos (Profil)", f"{len(profile['photos_saved'])} Fotos aus dem Google-Profil", url, how,
+                 show=False, kind="profile",
+                 verify="Fotos im Google-Profil stammen teils von Kunden — nur eigene oder freigegebene übernehmen")
+
+
 def extract_facts(site: dict[str, Any]) -> dict[str, Any]:
     book = FactBook(site.get("crawled_at", ""))
     global_blocks = site.get("global_blocks") or []
     schema_types: list[str] = []
     pages = sorted(site["pages"], key=lambda p: priority_of(p["url"]))
     legal_pages = [p for p in pages if re.search(r"impressum|imprint|kontakt|contact|datenschutz", p["path"], re.I)]
+    profile = site.get("profile")
+    if profile:
+        extract_profile(book, profile)
     for page in pages:
         schema_types += extract_jsonld(book, page)
     for page in legal_pages + [p for p in pages if p not in legal_pages]:
@@ -1103,8 +2275,13 @@ def extract_facts(site: dict[str, Any]) -> dict[str, Any]:
     og_name = next((p["og"].get("og:site_name") for p in pages if p["og"].get("og:site_name")), "")
     if og_name:
         book.add("Firma", og_name, pages[0]["url"], "og:site_name")
-    return {"source_url": site["source_url"], "extracted_at": today(), "facts": book.numbered(),
-            "schema_types": sorted(set(schema_types))}
+    out = {"source_url": site["source_url"], "extracted_at": today(), "facts": book.numbered(),
+           "schema_types": sorted(set(schema_types)), "source_kind": site.get("source_kind", "website")}
+    if profile:
+        out["profile_link"] = profile.get("link", "")
+        out["profile_category"] = profile.get("category", "")
+        out["profile_types"] = list(profile.get("types") or [])
+    return out
 
 
 def cmd_facts(args: argparse.Namespace) -> int:
@@ -1134,13 +2311,17 @@ def research_template(facts: dict[str, Any], industry: str | None) -> dict[str, 
     city = address.split(" ")[-1] if address else ""
     register = first(fl, "Registernummer")
     is_club = bool(re.search(r"\be\.\s?V\.|verein", name, re.I)) or register.startswith("VR")
+    from_profile = str(facts.get("source_kind", "")).endswith("google_profile") and facts.get("profile_link")
+    website = "" if facts.get("source_kind") == "google_profile" else facts.get("source_url", "")
     queries = [
         {"where": "Vereinsregister" if is_club else "Handelsregister / Unternehmensregister",
          "query": f"{name} {register}".strip(), "url": "https://www.handelsregister.de/ · https://www.unternehmensregister.de/",
          "collect": "Firma/Name, Rechtsform, Registernummer, Gericht, Sitz, vertretungsberechtigte Personen (Name + Rolle, "
                     "KEIN Geburtsdatum, KEIN Wohnort)", "result": ""},
         {"where": "Google Maps / Unternehmensprofil", "query": f"{name} {city}".strip(),
-         "collect": "Anschrift, Telefon, Öffnungszeiten, Bewertungsschnitt und Anzahl, Kategorien", "result": ""},
+         "collect": "Anschrift, Telefon, Öffnungszeiten, Bewertungsschnitt und Anzahl, Kategorien",
+         **({"result": "found", "url": facts["profile_link"], "note": "per redesign.py profile gelesen"}
+            if from_profile else {"result": ""})},
         *({"where": p, "query": f"{name} {city}".strip(), "collect": "Profil, Bewertungen (zusammengefasst), Leistungen",
            "result": ""} for p in PORTALS.get(industry or "", DEFAULT_PORTALS)),
         {"where": "Branchenverzeichnisse (Gelbe Seiten, Das Örtliche, 11880)", "query": f"{name} {city}".strip(),
@@ -1149,14 +2330,17 @@ def research_template(facts: dict[str, Any], industry: str | None) -> dict[str, 
          "collect": "Instagram, Facebook, LinkedIn, XING, YouTube, TikTok — nur Profile des Unternehmens", "result": ""},
         {"where": "Presse und lokale Medien", "query": f"\"{name}\" {city}".strip(),
          "collect": "Berichte, Auszeichnungen, Jubiläen, Veranstaltungen", "result": ""},
-        {"where": "Web-Archiv (web.archive.org)", "query": facts.get("source_url", ""),
-         "collect": "frühere Leistungen, Geschichte, Gründungsjahr", "result": ""},
+        *([{"where": "Web-Archiv (web.archive.org)", "query": website,
+            "collect": "frühere Leistungen, Geschichte, Gründungsjahr", "result": ""}] if website else
+          [{"where": "Eigene Webseite (Suche nach Name + Ort)", "query": f"\"{name}\" {city}".strip(),
+            "collect": "gibt es doch eine Webseite oder eine alte Domain? Sonst 'nothing' — dann ist das Google-"
+                       "Profil die einzige Quelle", "result": ""}]),
         {"where": "Kammer / Verband / Dachverband", "query": name,
          "collect": "Mitgliedschaft, Zulassung, Meisterbetrieb, Fachgebiete", "result": ""},
     ]
     return {
         "subject": {"name": name, "kind": "verein" if is_club else "unternehmen", "city": city,
-                    "website": facts.get("source_url", "")},
+                    "website": website, **({"google_profile": facts["profile_link"]} if from_profile else {})},
         "searched_at": today(),
         "rules": [
             "Nur öffentlich zugängliche Informationen über das Unternehmen bzw. den Verein (Art. 6 Abs. 1 f DSGVO, "
@@ -1366,7 +2550,8 @@ def detection_text(site: dict[str, Any], facts: dict[str, Any], research: dict[s
     parts = [home.get("title", ""), home.get("description", ""), home.get("og", {}).get("og:site_name", ""),
              *(h["text"] for h in home.get("headings", []) if h["level"] <= 2),
              *(p["title"] for p in pages[:12]),
-             *(f["value"] for f in facts.get("facts") or [] if f["field"] in ("Firma", "Leistung"))]
+             *(f["value"] for f in facts.get("facts") or [] if f["field"] in ("Firma", "Leistung", "Kategorie (Google)")),
+             facts.get("profile_category", "")]
     if research:
         parts += [str(f.get("value")) for f in research.get("findings") or []
                   if isinstance(f, dict) and f.get("category") in ("services", "listing", "association")]
@@ -1376,6 +2561,7 @@ def detection_text(site: dict[str, Any], facts: dict[str, Any], research: dict[s
 def choose_blueprints(site: dict[str, Any], facts: dict[str, Any], research: dict[str, Any] | None, wishes: str,
                       industry: str | None) -> dict[str, Any]:
     by_schema = [SCHEMA_TYPES[t.lower()] for t in facts.get("schema_types") or [] if t.lower() in SCHEMA_TYPES]
+    by_schema = [*(GOOGLE_TYPES[t] for t in facts.get("profile_types") or [] if t in GOOGLE_TYPES), *by_schema]
     detected = blueprint.detect(detection_text(site, facts, research, wishes))
     ids = {b["id"]: b for b in blueprint.all_blueprints()}
     industries = [m["id"] for m in detected["matches"] if m["kind"] == "industry"]
@@ -1437,12 +2623,14 @@ def demo_gaps(facts: list[dict[str, Any]], industry: str | None) -> list[str]:
 
 
 def build_plan(site: dict[str, Any], facts: dict[str, Any], research: dict[str, Any] | None, wishes: str,
-               industry: str | None, tier: str | None, project_name: str | None) -> tuple[dict[str, Any], dict[str, Any]]:
+               industry: str | None, tier: str | None, project_name: str | None,
+               photos: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
     choice = choose_blueprints(site, facts, research, wishes, industry)
     if tier:
         choice["tier"] = tier
     merged, conflicts = merge_research(facts.get("facts") or [], research)
     name = project_name or first(merged, "Firma") or site["site"].split(".")[0].title()
+    kind = site.get("source_kind", "website")
     ids = {b["id"]: b for b in blueprint.all_blueprints()}
     draft = blueprint.expand(ids["website"], choice["tier"], {}, name,
                              with_bps=[ids[i] for i in choice["with"]],
@@ -1469,10 +2657,48 @@ def build_plan(site: dict[str, Any], facts: dict[str, Any], research: dict[str, 
     to_verify = [*conflicts,
                  *(f"{f['field']}: {f['to_verify']}" for f in merged if f.get("to_verify")),
                  "Bildrechte: Bilder der alten Seite nur übernehmen, wenn sie dem Betreiber gehören oder lizenziert sind",
+                 *(["Keine eigene Webseite: Domain mit dem Betreiber festlegen und nach dem Go-live im Google-Profil "
+                    "eintragen"] if kind == "google_profile" else []),
                  *(f"{g}: weder auf der alten Seite noch in der Recherche gefunden — beim Betreiber erfragen" for g in gaps)]
     draft["to_verify"] = list(dict.fromkeys(to_verify))
+    manifest = photos if photos is not None else {}
+    open_consent = [p["id"] for p in manifest.get("business") or [] if p.get("rights") == "consent_required"]
+    photos_plan = ({"manifest": f"{DEFAULT_OUT}/photos.json", "selection": manifest.get("selection") or {},
+                    "business": len(manifest.get("business") or []), "stock": len(manifest.get("stock") or []),
+                    "consent_open": open_consent,
+                    "rule": "Betriebsfotos erst nach Einwilligung (redesign.py photos consent), sonst Stockfoto im Slot"}
+                   if photos is not None else None)
+    if photos is None:
+        draft["to_verify"].append("Fotos: redesign.py photos collect ausführen (Betriebsfotos + passende Stockfotos)")
+    elif open_consent:
+        draft["to_verify"].append(f"Fotos des Betriebs: Einwilligung des Betreibers für {len(open_consent)} Foto(s) "
+                                  f"einholen und mit redesign.py photos consent --note … festhalten — bis dahin "
+                                  f"Stockfotos verwenden")
+    plink = (site.get("profile") or {}).get("link") or next(
+        (f["value"].split(": ", 1)[-1] for f in merged if f["field"] == "Social Media"
+         and re.search(r"google\.|share\.google|goo\.gl|g\.page", f["value"])), "")
+    gbp = google_profile_module(plink, bool(plink))
+    add_google_profile(draft, gbp)
+    if not plink:
+        draft["to_verify"].append("Google-Profil: Link zum Unternehmensprofil beim Betreiber erfragen (für Anbindung "
+                                  "und Link auf der Seite)")
+    draft["to_verify"].append("Google-Profil-Anbindung: Inhaber muss den Zugang per Google-Anmeldung freigeben; "
+                              "Zugang zu den Business Profile APIs beantragen (bis 14 Tage)")
+    phone = first(merged, "Telefon")
+    header = {"name": name, "navigation": [p for p in draft["pages"] if "[" not in p and p.count("/") == 1][:7]}
+    if phone:
+        # The call button the user sees first on a phone: "Jetzt anrufen" → tel: in E.164.
+        header["call"] = {"label": "Jetzt anrufen", "href": tel_href(phone), "phone": phone}
     draft["redesign"] = {
         "source_url": site["source_url"],
+        "source_kind": kind,
+        **({"profile": {"link": (site.get("profile") or {}).get("link"),
+                        "input_url": (site.get("profile") or {}).get("input_url"),
+                        "via": (site.get("profile") or {}).get("via"),
+                        "website": (site.get("profile") or {}).get("website") or None}}
+           if site.get("profile") else {}),
+        "header": header,
+        "google_business_profile": gbp["section"],
         "crawled_at": site.get("crawled_at"),
         "old_platform": site.get("platform") or "unbekannt",
         "pages_read": len(old_pages),
@@ -1486,12 +2712,15 @@ def build_plan(site: dict[str, Any], facts: dict[str, Any], research: dict[str, 
                          "Anfragen aus Kontaktformular und Buchung landen dort, nicht im Postfach."},
         "assets": {"images_dir": f"{DEFAULT_OUT}/images", "documents_dir": f"{DEFAULT_OUT}/documents",
                    "rights": "to_verify"},
+        "photos": photos_plan,
         "gaps": gaps,
         "seed_from_facts": True,
     }
     draft["demo_facts"] = []
     plan = {
         "source_url": site["source_url"],
+        "source_kind": kind,
+        "call_button": header.get("call", {}).get("href", ""),
         "project_name": name,
         "blueprint": {k: choice[k] for k in ("primary", "with", "context", "tier", "industry", "industry_reason")},
         "expand_command": "blueprint.py expand website --tier {t}{w}{c} --platform custom".format(
@@ -1515,9 +2744,21 @@ def build_plan(site: dict[str, Any], facts: dict[str, Any], research: dict[str, 
 
 def brief_markdown(plan: dict[str, Any], draft: dict[str, Any], site: dict[str, Any]) -> str:
     r = draft["redesign"]
-    lines = [f"# Relaunch-Plan: {plan['project_name']}", "",
-             f"Alte Seite: {plan['source_url']} ({r['old_platform']}, {plan['pages_old']} Seiten gelesen am "
-             f"{(r.get('crawled_at') or '')[:10]})", "",
+    if r.get("source_kind") == "google_profile":
+        origin = (f"Quelle: Google-Unternehmensprofil {plan['source_url']} (keine eigene Webseite, gelesen am "
+                  f"{(r.get('crawled_at') or '')[:10]} per {(r.get('profile') or {}).get('via') or '?'})")
+    else:
+        origin = (f"Alte Seite: {plan['source_url']} ({r['old_platform']}, {plan['pages_old']} Seiten gelesen am "
+                  f"{(r.get('crawled_at') or '')[:10]})")
+        if r.get("profile"):
+            origin += f"; Google-Profil: {r['profile'].get('link')}"
+    header = r.get("header") or {}
+    lines = [f"# Relaunch-Plan: {plan['project_name']}", "", origin, "",
+             "## Header & Navigation", "",
+             f"- Name: {header.get('name', plan['project_name'])}",
+             f"- Direkt-Button: „{header['call']['label']}“ → `{header['call']['href']}`" if header.get("call")
+             else "- Direkt-Button „Jetzt anrufen“: keine Telefonnummer gefunden — beim Betreiber erfragen",
+             f"- Navigation: {', '.join(header.get('navigation') or []) or '—'}", "",
              "## Was gebaut wird", "",
              f"- Neue Webseite + Verwaltungssoftware, Stufe **{plan['blueprint']['tier']}**: {plan['modules']} Module, "
              f"{plan['criteria']} Abnahmekriterien, {plan['pages_new']} Seiten",
@@ -1533,6 +2774,22 @@ def brief_markdown(plan: dict[str, Any], draft: dict[str, Any], site: dict[str, 
         where = f"{src.get('type')}: {src.get('url') or ''}"
         value = f["value"].replace("|", "/")
         lines.append(f"| {f['id']} | {f['field']} | {value[:90]} | {where} | {'ja' if f.get('show') else 'nein'} |")
+    g = r.get("google_business_profile")
+    if g:
+        lines += ["", "## Anbindung Google-Profil", "",
+                  f"- Profil: {g.get('profile_link') or 'Link noch offen'}",
+                  f"- Ohne Freigabe (nur lesen, Places API): {', '.join(g['read_without_consent'])}",
+                  f"- Nach Freigabe des Inhabers (OAuth, {g['oauth_scope'].rsplit('/', 1)[-1]}): "
+                  f"{', '.join(g['after_owner_consent'])}",
+                  *(f"- Schritt: {s}" for s in g["operator_steps"])]
+    ph = r.get("photos")
+    lines += ["", "## Fotos", ""]
+    if ph:
+        lines += [f"- {ph['business']} Fotos des Betriebs (Einwilligung offen: {len(ph['consent_open'])}), "
+                  f"{ph['stock']} freie Stockfotos mit Lizenz — Liste mit Quelle und Lizenz: `{ph['manifest']}`"]
+        lines += [f"- {slot}: {', '.join(ids) or '—'}" for slot, ids in ph["selection"].items()]
+    else:
+        lines += ["- noch nicht gesucht — `redesign.py photos collect`"]
     lines += ["", "## Widersprüche und offene Punkte", ""]
     lines += [f"- {t}" for t in draft.get("to_verify") or []] or ["- keine"]
     lines += ["", "## Schwächen der alten Seite", ""]
@@ -1565,7 +2822,9 @@ def cmd_plan(args: argparse.Namespace) -> int:
                 print(f"  ✗ {e}")
             print("[redesign] research.json is not valid — fix it first (redesign.py validate-research)")
             return 1
-    plan, draft = build_plan(site, facts, research, args.wishes or "", args.industry, args.tier, args.project_name)
+    photos = read_json(out / "photos.json") if (out / "photos.json").exists() else None
+    plan, draft = build_plan(site, facts, research, args.wishes or "", args.industry, args.tier, args.project_name,
+                             photos)
     write_json(out / "plan.json", plan)
     spec_out = Path(args.spec_out)
     write_json(spec_out, draft)
@@ -1635,9 +2894,9 @@ def check(spec: dict[str, Any], project: Path | None, base: Path) -> tuple[list[
     for f in facts:
         where = f"fact {f.get('id', '?')} ({f.get('field')})"
         src = f.get("source") if isinstance(f.get("source"), dict) else {}
-        if src.get("type") not in ("site", "research", "customer"):
-            errors.append(f"{where}: source.type must be site, research or customer")
-        elif src["type"] in ("site", "research") and not is_url(src.get("url")):
+        if src.get("type") not in ("site", "profile", "research", "customer"):
+            errors.append(f"{where}: source.type must be site, profile, research or customer")
+        elif src["type"] in ("site", "profile", "research") and not is_url(src.get("url")):
             errors.append(f"{where}: source.url missing — say where this comes from")
         elif src["type"] == "customer" and not str(src.get("note", "")).strip():
             errors.append(f"{where}: customer facts need source.note (who said it, when)")
@@ -1726,6 +2985,40 @@ def check(spec: dict[str, Any], project: Path | None, base: Path) -> tuple[list[
                 if old and old not in low:
                     errors.append(f"redirect {x.get('from')} → {x.get('to')} is not defined in the project "
                                   f"(next.config redirects(), permanent: true)")
+    if r.get("google_business_profile") and GBP_FEATURE not in (spec.get("features") or []):
+        errors.append(f"the Google profile connection was planned (redesign.google_business_profile) but the feature "
+                      f"'{GBP_FEATURE}' is missing from features — keep the module")
+    if project:
+        leak = RE_GOOGLE_SECRET.search(text)
+        if leak:
+            errors.append(f"a Google API key or OAuth client secret is in the code ({leak.group(0)[:8]}…) — read it "
+                          f"from the environment")
+    photos_ref = r.get("photos") or {}
+    manifest_file = base / str(photos_ref.get("manifest") or f"{DEFAULT_OUT}/photos.json")
+    manifest = read_json(manifest_file) if manifest_file.exists() else None
+    if manifest:
+        errors += check_photos(manifest)
+    if project and manifest:
+        for p in manifest.get("business") or []:
+            name = Path(str(p.get("file") or "")).name
+            src = str(p.get("src") or "")
+            used = (name and name in text) or (src and is_url(src) and src in text) or str(p.get("id")) in text
+            if p.get("rights") != "consent_given" and used:
+                errors.append(f"photo {p['id']} ({p.get('origin')}) is used in the project without the operator's "
+                              f"consent — record it (redesign.py photos consent) or use a stock photo")
+    call = ((r.get("header") or {}).get("call") or {})
+    phones = [f for f in facts if f.get("field") == "Telefon" and f.get("show")]
+    if phones and not call.get("href"):
+        errors.append("redesign.header.call is missing — a phone number is known, the header needs the "
+                      "'Jetzt anrufen' button (tel: link)")
+    elif call.get("href") and not re.fullmatch(r"tel:\+\d{6,15}", str(call["href"])):
+        errors.append(f"redesign.header.call.href '{call['href']}' must be tel:+<country><number> (E.164)")
+    if project and call.get("href"):
+        wanted = str(call["href"])[4:]
+        found = {tel_href(m)[4:] for m in re.findall(r"tel:([+\d][\d\s/().-]{4,24}\d)", text)}
+        if wanted not in found:
+            errors.append(f"the call button {call['href']} ('{call.get('label')}') is not in the built project — "
+                          f"link the header button to it")
     if industry:
         notes.append(f"admin software: {', '.join(industry)}")
     return errors, notes
@@ -1776,6 +3069,48 @@ def main(argv: list[str] | None = None) -> int:
                    help="only with the operator's permission (it is their own site)")
     p.add_argument("--quiet", action="store_true")
     p.set_defaults(func=cmd_crawl)
+
+    p.add_argument("--profile-only", action="store_true", help="Google link: do not crawl the website it names")
+    p.add_argument("--api-key-env", default="GOOGLE_MAPS_API_KEY", help="Google link: env var with a Places API key")
+
+    p = sub.add_parser("profile", help="read a Google business profile (share.google, Maps link)")
+    p.add_argument("url", help="share.google/…, maps.app.goo.gl/…, google.com/maps/place/…")
+    p.add_argument("--from-text", help="the profile panel's text, copied with a browser")
+    p.add_argument("--from-json", help="a rendered profile (the Playwright result) saved as JSON")
+    p.add_argument("--name", default="", help="the business name, when the profile text does not start with it")
+    p.add_argument("--api-key-env", default="GOOGLE_MAPS_API_KEY", help="env var with a Places API (New) key")
+    p.add_argument("--profile-only", action="store_true", help="do not crawl the website the profile names")
+    p.add_argument("--no-resolve", action="store_true", help="do not follow the short link (offline)")
+    p.add_argument("--no-render", action="store_true")
+    p.add_argument("--no-images", action="store_true")
+    p.add_argument("--no-documents", action="store_true")
+    p.add_argument("--ignore-robots", action="store_true")
+    p.add_argument("--max-images", type=int, default=12)
+    p.add_argument("--max-pages", type=int, default=60)
+    p.add_argument("--delay", type=float, default=0.4)
+    p.add_argument("--quiet", action="store_true")
+    p.set_defaults(func=cmd_profile)
+
+    p = sub.add_parser("photos", help="the business's own photos + fitting free stock photos")
+    p.add_argument("action", choices=("collect", "add", "consent", "exclude", "download", "show"))
+    p.add_argument("--wishes", default="", help="collect: the user's wishes (style words sharpen the search)")
+    p.add_argument("--industry", help="collect: blueprint id (default: detected)")
+    p.add_argument("--query", action="append", help="collect: an extra stock search term (repeatable)")
+    p.add_argument("--per-query", type=int, default=6, help="collect: results kept per search and provider")
+    p.add_argument("--url", help="add: the image address")
+    p.add_argument("--source-url", help="add: the page the image is shown on")
+    p.add_argument("--stock", action="store_true", help="add: a free stock photo (else: a photo of the business)")
+    p.add_argument("--license", choices=tuple(STOCK_LICENSES), help="add --stock: unsplash or pexels")
+    p.add_argument("--credit", help="add --stock: the photographer as the platform names them")
+    p.add_argument("--origin", help="add: where the business's photo was found (Instagram, Gelbe Seiten …)")
+    p.add_argument("--description", help="add: what the photo shows")
+    p.add_argument("--slot-query", help="add: the search term it answers (helps the selection)")
+    p.add_argument("--width", type=int)
+    p.add_argument("--height", type=int)
+    p.add_argument("--ids", nargs="*", help="consent/exclude: photo ids (consent without ids: all of the business)")
+    p.add_argument("--note", help="consent: who agreed and when")
+    p.add_argument("--quiet", action="store_true")
+    p.set_defaults(func=cmd_photos)
 
     p = sub.add_parser("add-page", help="add text read with a browser or from a document")
     p.add_argument("--url", required=True)
