@@ -2,9 +2,13 @@
 
 All notable changes to OneCommand. Versions follow `.claude-plugin/plugin.json`.
 
-## [Unreleased]
+## [1.21.0] — 2026-12-05
 
-Going live is one command, and it is tested.
+Release of everything since 1.16.0: PRs 7–15 in one update. 1.17.0 to 1.20.0 below were numbered in their pull
+requests and never released on their own; this entry holds the six pull requests that carried no number of their
+own. Built projects can now go live with one tested command, relaunch an existing website, speak several languages
+and come with a handover package; builds load a third less instruction text and say honestly whether they are
+verified.
 
 ### Added
 - **`/oc-ship`** (`hooks/ship.py`): deploys to Vercel, Fly.io, Hetzner (SSH + Docker Compose, releases with a
@@ -15,26 +19,36 @@ Going live is one command, and it is tested.
   release that was live before and checks it again. `plan`, `check <url>`, `rollback`, `status`.
 - Spec section `ship` (spec-analyzer), `@live` tag for read-only acceptance tests (acceptance-tester),
   `make ship` (automation-installer), ship status in the delivery report, `/oc-doctor` checks the command.
-
-Fewer tokens per build, same instructions. A website build loads about a third less instruction text
-(≈ 196k → 128k tokens, `bench/token-budget.py --compare 1bcd602`), and the orchestrator conversation that
-is read again on every turn shrinks by two thirds (≈ 25k → 9k tokens). No rule was shortened or dropped.
-
-### Changed
-- **Every skill is loaded once per agent.** Agent frontmatters no longer preload bundled skills: Claude Code
-  injected their full text at startup, and Step 0 loaded the same text again with `skill-catalog.py read`
-  (the read `check-read` verifies). Every agent's Step 0 now says to load a skill once and apply it.
-- **Phase runners load their skill through the catalog only.** The template read `SKILL.md` directly and the
-  pasted `for-phase` list loaded it a second time.
-- **Spec work and the delivery report run in subagents.** spec-analyzer, domain-blueprints and stack-detector
-  run in an Opus spec runner that also fixes the spec against the four spec gates; the orchestrator still
-  runs the gates for the verdict. delivery-reporter runs in a phase runner. Their text no longer stays in
-  the orchestrator conversation for the rest of the build.
-- **The orchestrator keeps what every build needs.** Game, ML, OS, mobile, voice and video dispatch moved to
-  `orchestrator/build-targets.md` (read only for those targets, routing table stays inline); the Phase 3b
-  integration steps and Docker templates moved to `orchestrator/integration.md`, read by that subagent.
-
-### Added
+- **`/oc-redesign <url> [wishes]`** (`hooks/redesign.py`, skill `redesign`): reads an existing website completely
+  (sitemap, internal links, robots.txt, images, PDFs, brand colours, fonts, platform, weaknesses), researches the
+  operator from public business sources only (the validator rejects private data, reviewer names and facts without
+  a source), plans `website --context <industry> --with <industry> --with crm` with `spec.redesign` (facts with
+  their URL, 301 redirects for every old URL, findings) and rebuilds it — always with admin software and CRM.
+  `redesign.py check` runs in Phase 1 and Phase 6. The delivery report gets "Herkunft der Inhalte".
+- **Several languages** (`spec.locales`, `hooks/i18n-check.py`): gate step `i18n` (catalogues complete per
+  language, no empty, copied or placeholder-mismatched values, no hard-coded JSX text) and `i18n-live` in the tour
+  (`<html lang>`, hreflang + x-default, a language switch to the same page, translated slugs, screenshots per
+  language, `review-status`). WordPress through gettext and `.po`/`.mo`.
+- **Handover package for the end customer** (`hooks/handover.py`, Phase 8): manual PDF from the tour screenshots,
+  walkthrough video with WebVTT chapters, go-live checklist.
+- **Five industry blueprints:** `beauty-salon`, `fitness-studio`, `hotel`, `club` (Verein), `craft-shop` — each
+  with modules over mvp/pro/enterprise, compliance with sources and a `website` block.
+- **Hollow tests no longer pass.** `hooks/test-quality.py` (gate steps `test-quality` and `mutation`): every
+  acceptance test must perform its criterion's steps and assert the texts and status codes the criterion quotes;
+  then the gate changes a few of those texts in the app's source and the matching tests must turn red. Found by an
+  experiment: a suite that only opened pages passed the gate 3/3 with a broken feature.
+- **Working method for every agent.** New bundled skill `craft` with role guides (`craft/spec`, `craft/design`,
+  `craft/tests`, `craft/healing`), each with one bad and one good example.
+- **Independent design review.** `hooks/design-review.py`: a fresh reviewer that sees only the brief and the
+  screenshots scores a 10-item rubric; the script computes the verdict.
+- **Honest ending.** `checkpoint.py verdict` prints "Build Complete · verified" only for a verified build, otherwise
+  "NOT VERIFIED" with the reason. Phases 4 and 6 take their status from the gate.
+- **Safe resume.** Build state is also kept per project, so a second build no longer wipes the first one's resume
+  point; files of an interrupted phase are listed for checking instead of being skipped.
+- **Benchmark repeatability.** `bench/run.py run --repeat N`, a quality score that separates green builds.
+- **Pinned toolchain.** `hooks/stack-versions.json` replaces `@latest`; Node 24 image; `shadcn` instead of the
+  retired `shadcn-ui`; the development database listens on localhost only.
+- **German quick start** (`docs/SCHNELLSTART.md`) and a troubleshooting table in the README.
 - **Spec guides.** Parts that only some specs need moved into guides that load when the spec needs them and
   that `check-read` then requires like the skill itself (`SPEC_GUIDES` in `hooks/skill-catalog.py`):
   `live-integrations/oauth`, `/push`, `/flutter-login`; `acceptance-tester/wordpress`,
@@ -43,6 +57,33 @@ is read again on every turn shrinks by two thirds (≈ 25k → 9k tokens). No ru
 - **`bench/token-budget.py`** measures the instruction tokens of a build per context (orchestrator, each
   agent and runner) for a scenario (`website`, `wordpress`, `web-app`), for any git ref; `--compare <ref>`
   shows the change, `--api` counts exactly with count_tokens.
+
+### Changed
+- **Company name: Urban Holding UG** instead of USC Software UG (LICENSE, NOTICE, README, manifests, installer
+  banner, `/oc-doctor`, build banner, footers of built projects, API-contract header). The website address stays
+  `usc-software-ug.de` for now.
+- **Fewer tokens per build, same instructions.** A website build loads about a third less instruction text
+  (≈ 196k → 128k tokens before the later additions, `bench/token-budget.py --compare 1bcd602`), and the orchestrator conversation that is read again on every turn
+  shrinks by about two thirds. No rule was shortened or dropped.
+- **Every skill is loaded once per agent.** Agent frontmatters no longer preload bundled skills: Claude Code
+  injected their full text at startup, and Step 0 loaded the same text again with `skill-catalog.py read`
+  (the read `check-read` verifies). Every agent's Step 0 now says to load a skill once and apply it.
+- **Phase runners load their skill through the catalog only.** The template read `SKILL.md` directly and the
+  pasted `for-phase` list loaded it a second time.
+- **Spec work and the delivery report run in subagents.** spec-analyzer, domain-blueprints and stack-detector
+  run in an Opus spec runner that also fixes the spec against the spec gates; the orchestrator still
+  runs the gates for the verdict. delivery-reporter runs in a phase runner. Their text no longer stays in
+  the orchestrator conversation for the rest of the build.
+- **The orchestrator keeps what every build needs.** Game, ML, OS, mobile, voice and video dispatch moved to
+  `orchestrator/build-targets.md` (read only for those targets, routing table stays inline); the Phase 3b
+  integration steps and Docker templates moved to `orchestrator/integration.md`, read by that subagent.
+- Gate messages name the real cause: missing install is reported at once (no more "database not ready" retries),
+  a browser revision mismatch is fixed automatically, and `errors.txt` starts with "WAS IST PASSIERT".
+- The prompt is written to a file and read with `--prompt-file`; apostrophes and quotes no longer break commands.
+- Commits keep the signing git identity, so GitHub shows them as verified.
+- `blueprint.py`: a website with software in `--with` takes the duties of both.
+- The spec runner also runs `perf-gate.py`, `monitoring-check.py`, `i18n-check.py` (and `redesign.py` for
+  relaunches) and loads `craft` first; `stack-versions.py` also checks `orchestrator/`.
 
 ## [1.20.0] — 2026-12-05
 
@@ -156,33 +197,6 @@ Built screens stop looking AI-generated.
   (emil, unslop) were installed without their licence. Only the repository root's files are excluded now.
 - CI: the end-to-end job runs on `ubuntu-24.04`. `ubuntu-latest` moved to 26.04, where the pinned Playwright
   1.56.1 cannot install Chromium.
-
-## [Unreleased] — quality and reliability
-
-No new features: the same builds, checked harder and reported honestly.
-
-### Added
-- **Hollow tests no longer pass.** `hooks/test-quality.py` (gate steps `test-quality` and `mutation`): every
-  acceptance test must perform its criterion's steps and assert the texts and status codes the criterion quotes;
-  then the gate changes a few of those texts in the app's source and the matching tests must turn red. Found by an
-  experiment: a suite that only opened pages passed the gate 3/3 with a broken feature.
-- **Working method for every agent.** New bundled skill `craft` with role guides (`craft/spec`, `craft/design`,
-  `craft/tests`, `craft/healing`), each with one bad and one good example.
-- **Independent design review.** `hooks/design-review.py`: a fresh reviewer that sees only the brief and the
-  screenshots scores a 10-item rubric; the script computes the verdict.
-- **Honest ending.** `checkpoint.py verdict` prints "Build Complete · verified" only for a verified build, otherwise
-  "NOT VERIFIED" with the reason. Phases 4 and 6 take their status from the gate.
-- **Safe resume.** Build state is also kept per project, so a second build no longer wipes the first one's resume
-  point; files of an interrupted phase are listed for checking instead of being skipped.
-- **Benchmark repeatability.** `bench/run.py run --repeat N`, a quality score that separates green builds.
-- **Pinned toolchain.** `hooks/stack-versions.json` replaces `@latest`; Node 24 image; `shadcn` instead of the
-  retired `shadcn-ui`; the development database listens on localhost only.
-- **German quick start** (`docs/SCHNELLSTART.md`) and a troubleshooting table in the README.
-
-### Changed
-- Gate messages name the real cause: missing install is reported at once (no more "database not ready" retries),
-  a browser revision mismatch is fixed automatically, and `errors.txt` starts with "WAS IST PASSIERT".
-- The prompt is written to a file and read with `--prompt-file`; apostrophes and quotes no longer break commands.
 
 ## [1.16.0] — 2026-10-12
 

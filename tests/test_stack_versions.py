@@ -38,4 +38,4 @@ def test_show_prints_the_list_and_an_old_list_warns(tmp_path: Path):
     assert json.loads(py("stack-versions.py", "show", "--json").stdout) == data
     warn = py("stack-versions.py", "check", "--max-age-days", "-1")
     assert warn.returncode == 0 and "last reviewed" in warn.stdout
-    assert (REPO / "commands" / "onecommand.md").read_text().count(data["node"]["docker_image"]) == 1
+    assert (REPO / "orchestrator" / "integration.md").read_text().count(data["node"]["docker_image"]) == 1

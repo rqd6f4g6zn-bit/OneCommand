@@ -32,7 +32,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 VERSIONS = Path(__file__).resolve().parent / "stack-versions.json"
-SCAN_DIRS = ("agents", "commands", "skills")
+SCAN_DIRS = ("agents", "commands", "orchestrator", "skills")
 # Third-party skill texts shipped unchanged (see their LICENSE files) are not rewritten.
 VENDORED = ("skills/emil/guides", "skills/unslop")
 NPX = re.compile(r"\bnpx\s+(?:--yes\s+|-y\s+)?((?:@[\w.-]+/)?[\w.-]+)@([\w.^~-]+)")

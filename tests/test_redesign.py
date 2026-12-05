@@ -332,17 +332,17 @@ def test_add_page_merges_browser_text(project, tmp_path):
 
 
 def test_plan_without_industry_needs_a_domain_brief(project, tmp_path):
-    copy = tmp_path / "verein"
+    copy = tmp_path / "imkerei"
     (copy / ".onecommand/redesign").mkdir(parents=True)
     site = load(project, "site.json")
     for p in site["pages"]:
         p["jsonld"] = []
-        p["title"] = "Turnverein Blau-Weiß e.V."
-        p["headings"] = [{"level": 1, "text": "Sport für alle"}]
-        p["blocks"] = [{"text": "Turnen, Handball und Kinderturnen seit 1921.", "region": "main"}]
+        p["title"] = "Imkerei Sonnenwabe"
+        p["headings"] = [{"level": 1, "text": "Honig aus dem Odenwald"}]
+        p["blocks"] = [{"text": "Blütenhonig, Waldhonig und Bienenwachs seit 1921.", "region": "main"}]
     site["global_blocks"] = []
     write_json(copy / ".onecommand/redesign/site.json", site)
-    res = rd(copy, "plan", "--project-name", "TV Blau-Weiß")
+    res = rd(copy, "plan", "--project-name", "Sonnenwabe")
     assert res.returncode == 0, res.stdout + res.stderr
     spec = json.loads((copy / ".onecommand/blueprint-spec.json").read_text())
     assert spec["blueprint"]["with"] == ["crm"] and spec["blueprint"]["context"] == []

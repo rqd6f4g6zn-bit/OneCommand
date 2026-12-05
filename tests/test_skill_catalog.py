@@ -278,7 +278,7 @@ def test_spec_guides_are_loaded_only_when_the_spec_needs_them(env):
     for g in ("oauth", "push", "flutter-login"):
         assert f"read live-integrations/{g} --phase 3" in phase3
     assert "read acceptance-tester/wordpress --phase 4" in phase4 and "read self-healer/wordpress --phase 4" in phase4
-    for name in ("acceptance-tester", "self-healer", "wordpress-builder"):
+    for name in ("acceptance-tester", "self-healer", "wordpress-builder", "craft", "craft/tests", "craft/healing"):
         cat(project, "read", name, "--phase", "4")
     out = cat(project, "check-read", "4")
     assert out.returncode == 1 and "self-healer/wordpress: assigned to phase 4 but never loaded" in out.stdout

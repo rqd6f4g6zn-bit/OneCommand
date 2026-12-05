@@ -120,7 +120,7 @@ never stops for `/clear`. auto-clear SAVE is a silent checkpoint after every pha
 - Exit codes: 0 passed · 1 failed · 2 usage error · 3 not applicable (no package.json).
 - `hooks/stack-versions.json` is the single list of pinned toolchain versions (Node, Docker images, `npx` scaffolders);
   `hooks/stack-versions.py check` (a test runs it) fails on `@latest`, a retired package or a differing version in
-  agents/skills/commands; `check --online` tells when the list itself is outdated. Update the list, then the texts.
+  agents/skills/commands/orchestrator; `check --online` tells when the list itself is outdated. Update the list, then the texts.
 
 ## Shipping
 
