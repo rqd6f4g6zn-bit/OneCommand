@@ -108,6 +108,13 @@ AC-007 [missing] GET /api/workouts without a session returns 401
 - `not_run` / run errors: the web server or database did not start — read `.onecommand/gate/e2e.log` (port in use, missing env var, `PORT` not honoured, DB not reachable).
 - Only change a test when it contradicts the criterion text, and log the reason in `.onecommand/test-changes.md`.
 
+### Hollow acceptance test (gate steps `test-quality`, `mutation`)
+- The app may be fine — the **test** does not prove its criterion. Never touch the criterion or the app's text to get green.
+- `test-quality`: rewrite the named test so it performs the criterion's `steps` and asserts every `expected`
+  line with its quoted text or status code (guide `craft/tests`); note the rewrite in `.onecommand/test-changes.md`.
+- `mutation`: the named test stayed green after its text was changed in the app. Replace the loose assertion
+  (`toBeAttached`, "an alert exists") by one on the exact text, then re-run the e2e stage.
+
 ### API contract violation (gate step `contract`)
 - `… differs from the contract` → the generated types file was edited or the spec changed: run
   `python3 "$OC_ROOT/hooks/api-contract.py" types`, then fix what the typecheck reports.

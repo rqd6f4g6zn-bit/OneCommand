@@ -46,6 +46,9 @@ never stops for `/clear`. auto-clear SAVE is a silent checkpoint after every pha
   `cmd | tee log; $?` — that is `tee`'s exit code. Output: `<project>/.onecommand/gate/result.json`.
 - `hooks/acceptance-report.py validate` checks a spec's acceptance criteria; `report` maps Playwright
   results (test titles start with `AC-###`) onto them. A missing test counts as a failure.
+- `hooks/test-quality.py lint|mutate` (gate steps `test-quality`, `mutation`): a test must act and assert its
+  criterion's quoted texts/status codes; then a few of those texts are changed in the app source and the matching
+  tests must fail (source restored, result cached; `OC_GATE_MUTATION=off` skips it).
 - `hooks/api-contract.py` (gate step `contract`): `api_contract` in the spec → one generated TypeScript
   file both sides import; fails on hand-edited types, missing route handlers and untyped handlers/fetches.
 - `hooks/ui-tour.py` (stage `tour`): demo seed, production start with fresh secrets, every page as every

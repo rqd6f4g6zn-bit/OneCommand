@@ -200,6 +200,11 @@ test('AC-007: GET /api/workouts without a session returns 401', async ({ request
 6. **Never mock the app's own routes or database.** The point is to test the real thing.
 7. **External services** (email, payments, push, OAuth) run in test mode: the app must honour `ONECOMMAND_E2E=1` by routing e-mail to a local outbox (e.g. JSON files in `.onecommand/outbox/`, read by the test), using Stripe test keys or a fake provider, and offering credentials login next to OAuth. Implement that switch in the app if it is missing — it is a legitimate testability feature, not a hack.
 8. Criteria with `"verification": "manual"` get no test; they are listed as manual in the delivery report.
+9. **The gate checks that each test proves its criterion** (`hooks/test-quality.py`, steps `test-quality` and
+   `mutation`): a test without an action for the criterion's steps, with only generic assertions (page visible,
+   `res.ok()`), or without any of the texts and status codes its `expected` lines quote fails the gate even when
+   Playwright is green. Then the gate changes a few of those texts in the app's source and expects the matching
+   tests to turn red. Write the quoted texts literally into the assertions (guide `craft/tests`).
 
 ## Step 4 — Run the gate
 

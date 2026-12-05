@@ -591,6 +591,17 @@ stage_e2e() {
     fi
   fi
 
+  # Do the tests prove their criteria? A suite that only opens pages passes every run — a build
+  # was once "verified 3/3" by tests that never clicked and never looked for the promised text.
+  local test_dir quality_rc=0
+  test_dir="$(sed -n "s/.*testDir:[[:space:]]*['\"]\([^'\"]*\)['\"].*/\1/p" "$config" | head -1)"
+  [ -n "$test_dir" ] || test_dir="e2e/acceptance"
+  if [ -d "$test_dir" ]; then
+    run_step test-quality 120 python3 "$SCRIPT_DIR/test-quality.py" lint --spec "$spec" --test-dir "$test_dir" \
+      --out "$OUT_DIR/test-quality.json" || quality_rc=1
+    promote_warnings test-quality
+  fi
+
   local results="$OUT_DIR/playwright.json"
   rm -f "$results"
   PLAYWRIGHT_JSON_OUTPUT_NAME="$results" CI=true \
@@ -598,9 +609,7 @@ stage_e2e() {
   # The e2e exit code alone is not the verdict: the acceptance report checks that
   # every must-criterion has a passing test (a missing test is a failure too).
   browser_mismatch_hint
-  local test_dir
-  test_dir="$(sed -n "s/.*testDir:[[:space:]]*['\"]\([^'\"]*\)['\"].*/\1/p" "$config" | head -1)"
-  [ -n "$test_dir" ] && [ -d "$test_dir" ] && test_change_check "$test_dir"
+  [ -d "$test_dir" ] && test_change_check "$test_dir"
 
   local report_args=(report --spec "$spec" --results "$results" --out "$OUT_DIR/acceptance.json" --markdown "$OUT_DIR/acceptance.md")
   [ "$STRICT_FLAKY" = true ] && report_args+=(--strict-flaky)
@@ -621,6 +630,19 @@ print()
 PYEOF
   fi
   cat "$OUT_DIR/acceptance.log"
+
+  # Removal check: change the UI texts a few criteria name, the matching tests must turn red.
+  # Only on a green suite (a red one needs healing first); cached while tests and spec are unchanged.
+  if [ "$rc" -eq 0 ] && [ "$quality_rc" -eq 0 ] && [ "${OC_GATE_MUTATION:-on}" != "off" ] && [ -d "$test_dir" ]; then
+    local build_cmd=""
+    [ -n "$(pkg_script build)" ] && build_cmd="${RUN[*]} build"
+    run_step mutation "$E2E_TIMEOUT" python3 "$SCRIPT_DIR/test-quality.py" mutate --project-dir "$PROJECT_DIR" \
+      --spec "$spec" --test-dir "$test_dir" --build-cmd "$build_cmd" \
+      --test-cmd "${EXEC[*]} playwright test --config $config" --max "${OC_GATE_MUTATION_MAX:-3}" \
+      --timeout "$STEP_TIMEOUT" || quality_rc=1
+    promote_warnings mutation
+  fi
+  [ "$rc" -eq 0 ] && rc="$quality_rc"
   return "$rc"
 }
 
