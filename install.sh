@@ -579,6 +579,7 @@ BUNDLED_SKILLS=(
   "21st-components"
   "acceptance-tester"
   "domain-blueprints"
+  "redesign"
   "ml-builder"
   "video-producer"
   "voice-agent"

@@ -10,6 +10,7 @@ Skills installed elsewhere (personal, project, other plugins) join this library 
 | `collab-protocol` | 1, 2 | Claude/Codex task split; claude-only fallback | always |
 | `cross-agent-sync` | 1, 7 | load shared learnings, promote confirmed ones | always |
 | `domain-blueprints` | 1 | domain knowledge (CRM, shop, …) so short prompts get the full feature set | always |
+| `redesign` | 1 | relaunch of an existing site: crawl, public research with sources, plan with blueprint + CRM, redirects (/oc-redesign, hooks/redesign.py) | always + spec.redesign |
 | `spec-analyzer` | 1 | prompt → spec with acceptance criteria | always |
 | `stack-detector` | 1 | confirm or detect the tech stack | always |
 | `21st-components` | 2, 3 | community UI sections before custom code | web |

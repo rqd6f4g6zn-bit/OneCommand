@@ -278,6 +278,14 @@ enterprise tier) keep the draft's `performance_budget` and `media.videos`:
   "Webseite für unser Restaurant" → `website` + `restaurant`), the criteria from the industry's website
   block (`source` `blueprint:<industry>.website/…`) are domain criteria — keep them like any other.
 
+### Redesign of an existing site
+
+When `.onecommand/redesign/plan.json` exists (`/oc-redesign`), start from `.onecommand/blueprint-spec.json`
+instead of a fresh `blueprint.py expand` and follow the `redesign` skill §R4: keep `redesign` (facts with
+sources, redirects, findings, admin) unchanged, write facts verbatim, keep the CRM and the industry software,
+and create a `demo_facts` entry only for a gap neither the old site nor the research filled. Add the user's
+wishes on top like any prompt. `redesign.py check` must pass.
+
 ### `demo_facts` — invented business facts
 
 ```json
