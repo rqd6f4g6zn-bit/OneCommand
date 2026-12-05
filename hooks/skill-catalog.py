@@ -111,6 +111,8 @@ SPEC_GUIDES: dict[str, list[dict[str, Any]]] = {
         {"guide": "flutter-login", "phases": [3], "requires": "production_dependencies", "contains": "oauth",
          "target": "mobile"},
     ],
+    "spec-analyzer": [{"guide": "game", "phases": [1], "target": "game"},
+                      {"guide": "os", "phases": [1], "target": "os"}],
     "acceptance-tester": [{"guide": "wordpress", "phases": [4, 6], "requires": "wordpress"}],
     "self-healer": [{"guide": "wordpress", "phases": [4, 6], "requires": "wordpress"}],
     "exceed-expectations": [{"guide": "wordpress", "phases": [6], "requires": "wordpress"}],

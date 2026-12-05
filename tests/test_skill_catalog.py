@@ -287,3 +287,19 @@ def test_spec_guides_are_loaded_only_when_the_spec_needs_them(env):
 def test_every_guide_exists():
     out = py("skill-catalog.py", "verify-bundled", "--oc-root", str(REPO))
     assert out.returncode == 0, out.stdout
+
+
+def test_game_and_os_specs_require_the_spec_analyzer_field_guides(env):
+    home, project = env
+    spec = project / ".onecommand-spec.json"
+    for target in ("game", "os"):
+        write_json(spec, {"project_name": "T", "app_type": target, "build_targets": [target]})
+        scan(home, project)
+        decide(project, GOOD)
+        cat(project, "check")
+        assert f"read spec-analyzer/{target} --phase 1" in cat(project, "for-phase", "1").stdout
+        out = cat(project, "check-read", "1")
+        assert out.returncode == 1 and f"spec-analyzer/{target}: assigned to phase 1 but never loaded" in out.stdout
+    write_json(spec, {"project_name": "T", "app_type": "website", "build_targets": ["web"]})
+    scan(home, project)
+    assert "spec-analyzer/" not in cat(project, "for-phase", "1").stdout
