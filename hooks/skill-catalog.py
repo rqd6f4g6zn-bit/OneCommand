@@ -60,6 +60,9 @@ PHASE_NAMES = {
 #   always · web · mobile · game · os · ml · setup (never inside a build) · support (used by
 #   /oc-resume, /oc-save and the orchestrator itself, never handed to phase agents)
 BUNDLED: dict[str, dict[str, Any]] = {
+    "craft":                   {"phases": [1, 2, 4, 6], "when": "always", "use": "the working method: understand, decide with a reason, thin slice, evidence, self-review, honest report",
+                                # Role guides with one bad and one good example each.
+                                "guides": {1: ["spec"], 2: ["design"], 4: ["tests", "healing"], 6: ["tests", "healing"]}},
     "spec-analyzer":           {"phases": [1], "when": "always", "use": "prompt → spec with acceptance criteria"},
     "domain-blueprints":       {"phases": [1], "when": "always", "use": "domain knowledge (CRM, shop, …) so short prompts get the full feature set"},
     "stack-detector":          {"phases": [1], "when": "always", "use": "confirm or detect the tech stack"},

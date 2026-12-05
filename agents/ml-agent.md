@@ -23,7 +23,7 @@ the orchestrator runs `skill-catalog.py check-read 2` after this phase and re-di
 assigned skill that was not loaded.
 
 - Your prompt contains a "SKILLS FOR PHASE" list: run the `read` command shown for every skill that touches
-  your part of the work. Your own skills are mandatory: `ml-builder`, `self-healer`.
+  your part of the work. Your own skills are mandatory: `craft`, `ml-builder`, `self-healer`.
 - No list in your prompt: run `python3 "$OC_ROOT/hooks/skill-catalog.py" --project-dir "$PROJECT_DIR" for-phase 2`
   and load from its output. No catalog yet: `… read <skill> --phase 2` still works for bundled skills.
 - Something in your task is not covered by the list (PDF export, charts, payments, a domain you do not

@@ -549,6 +549,7 @@ fi
 section "[ 4/4 ] Verifying bundled skills"
 
 BUNDLED_SKILLS=(
+  "craft"
   "oc-frontend-design"
   "emil"
   "wordpress-builder"

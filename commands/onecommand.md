@@ -211,6 +211,8 @@ Pass the choice to spec-analyzer as `PLATFORM=<custom|wordpress>`; it records it
 Never ask when the prompt already says it ("WordPress", "Next.js", "eigener Code", "React" …).
 
 Then invoke the `spec-analyzer` skill with: $ARGUMENTS (pass `OC_ROOT` so it can run the validator).
+Before writing the spec, load the working method and its spec guide — `skill-catalog.py read craft --phase 1` and
+`read craft/spec --phase 1` — and apply them: implied requirements, recorded `assumptions`, criteria a hollow build cannot pass.
 The spec MUST contain `acceptance_criteria` — the definition of done that Phase 4 verifies with real browser tests.
 For known system types (CRM, shop, booking, helpdesk, project management, invoicing) spec-analyzer starts from a **domain blueprint** (`domain-blueprints` skill): a short prompt gets the complete professional feature set of its tier (mvp / pro / enterprise — "höchstes Niveau" selects enterprise).
 
