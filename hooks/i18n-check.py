@@ -18,8 +18,16 @@ spec.locales
     "paths":     {"en": {"/leistungen": "/services"}},   # translated slugs (optional)
     "messages":  "messages/{locale}.json",  # catalog location (optional; common places are searched)
     "ignore":    ["src/components/legal/**"],             # files with intended fixed text (optional)
-    "pages":     ["/", "/leistungen"]       # pages to check live (optional; default: public spec pages)
+    "pages":     ["/", "/leistungen"],      # pages to check live (optional; default: public spec pages)
+    "source_language": "en",                # WordPress: language of the texts in the gettext calls (default: default)
+    "wp_locales": {"de": "de_DE_formal"}    # WordPress: locale per language (default de → de_DE, de-AT → de_AT)
   }
+
+WordPress (spec has a "wordpress" section): the texts live in gettext calls (__, _e, esc_html__,
+esc_html_e, esc_attr__, _x, _n, …) with the theme's or plugin's text domain; every language other than
+source_language needs languages/<locale>.po (theme) or languages/<domain>-<locale>.po (plugin) with a
+matching compiled .mo. static checks missing, empty, fuzzy and untranslated entries, printf placeholders,
+the .mo against the .po, wrong text domains and text typed into templates (.php markup, block .html).
 
 Subcommands
 -----------
@@ -148,6 +156,13 @@ def validate(spec: dict[str, Any]) -> list[str]:
                 errors.append(f"locales.paths.{lang}: map spec paths to translated paths, both starting with '/'")
             elif routing == "cookie":
                 errors.append("locales.paths: translated slugs need routing 'prefix'")
+    source = loc.get("source_language")
+    if source is not None and not (isinstance(source, str) and LANG_RE.match(source)):
+        errors.append("locales.source_language: a language code like 'en' (language of the texts in the code)")
+    wp_locales = loc.get("wp_locales")
+    if wp_locales is not None and not (isinstance(wp_locales, dict) and all(
+            isinstance(v, str) and re.fullmatch(r"[a-z]{2,3}(_[A-Z]{2})?(_\w+)?", v) for v in wp_locales.values())):
+        errors.append("locales.wp_locales: {\"de\": \"de_DE_formal\"} — WordPress locale per language")
     for key in ("ignore", "pages"):
         if key in loc and not (isinstance(loc[key], list) and all(isinstance(x, str) for x in loc[key])):
             errors.append(f"locales.{key}: list of strings")
@@ -341,6 +356,352 @@ def hardcoded_texts(project: Path, loc: dict[str, Any], project_name: str) -> li
     return found
 
 
+# ─── WordPress (gettext) ──────────────────────────────────────────────────────
+# A WordPress site translates through gettext: the source text sits in the PHP call
+# (esc_html_e( 'Termin buchen', 'atelier' )) and every other language has a .po file
+# compiled to .mo — WordPress only reads the .mo (or .l10n.php).
+
+WP_FUNCS: dict[str, tuple[str, ...]] = {
+    "__": ("s", "d"), "_e": ("s", "d"), "esc_html__": ("s", "d"), "esc_html_e": ("s", "d"),
+    "esc_attr__": ("s", "d"), "esc_attr_e": ("s", "d"),
+    "_x": ("s", "c", "d"), "_ex": ("s", "c", "d"), "esc_html_x": ("s", "c", "d"), "esc_attr_x": ("s", "c", "d"),
+    "_n": ("s", "p", "n", "d"), "_nx": ("s", "p", "n", "c", "d"), "_n_noop": ("s", "p", "d"),
+    "_nx_noop": ("s", "p", "c", "d"),
+}
+WP_CALL = re.compile(r"(?<![\w$>:\\])(" + "|".join(re.escape(f) for f in sorted(WP_FUNCS, key=len, reverse=True))
+                     + r")\s*\(")
+PHP_BLOCK = re.compile(r"<\?(?:php\b|=)?.*?(?:\?>|\Z)", re.S)
+HTML_COMMENT = re.compile(r"<!--.*?-->", re.S)
+SCRIPT_STYLE = re.compile(r"<(script|style)\b.*?</\1\s*>", re.S | re.I)
+HTML_TEXT = re.compile(r">([^<>]+)<")
+PRINTF = re.compile(r"%(?:(\d+)\$)?[-+ 0#']*\d*(?:\.\d+)?([bcdeEfFgGosuxX])")
+WP_SKIP = {"node_modules", "vendor", "build", "dist", ".onecommand", "tests", "languages"}
+WP_LOCALES = {"en": "en_US", "de": "de_DE", "fr": "fr_FR", "it": "it_IT", "es": "es_ES", "nl": "nl_NL", "pl": "pl_PL",
+              "pt": "pt_PT", "da": "da_DK", "sv": "sv_SE", "cs": "cs_CZ", "tr": "tr_TR", "ru": "ru_RU", "uk": "uk",
+              "ja": "ja", "el": "el", "ar": "ar", "fi": "fi", "hu": "hu_HU", "ro": "ro_RO", "nb": "nb_NO"}
+
+
+def wp_locale_of(lang: str, loc: dict[str, Any]) -> str:
+    """WordPress locale for a spec language: de → de_DE, de-AT → de_AT; locales.wp_locales overrides."""
+    override = (loc.get("wp_locales") or {}).get(lang)
+    if override:
+        return str(override)
+    if "-" in lang:
+        base, region = lang.split("-", 1)
+        return f"{base}_{region.upper()}"
+    return WP_LOCALES.get(lang, f"{lang}_{lang.upper()}")
+
+
+def php_args(content: str, start: int) -> tuple[list[str], int]:
+    """Top-level arguments of the call whose '(' is at content[start-1]; strings and nesting respected."""
+    args: list[str] = []
+    depth, i, cur = 0, start, start
+    while i < len(content):
+        ch = content[i]
+        if ch in "'\"":
+            j = i + 1
+            while j < len(content) and content[j] != ch:
+                j += 2 if content[j] == "\\" else 1
+            i = j + 1
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            if depth == 0:
+                args.append(content[cur:i])
+                args = [a.strip() for a in args]
+                return ([] if args == [""] else args), i
+            depth -= 1
+        elif ch == "," and depth == 0:
+            args.append(content[cur:i])
+            cur = i + 1
+        i += 1
+    return [], len(content)
+
+
+def php_string(raw: str) -> str | None:
+    """Value of a plain PHP string literal; None for variables, concatenation or interpolation."""
+    raw = raw.strip()
+    m = re.fullmatch(r"'((?:[^'\\]|\\.)*)'", raw, re.S)
+    if m:
+        return re.sub(r"\\([\\'])", r"\1", m.group(1))
+    m = re.fullmatch(r'"((?:[^"\\]|\\.)*)"', raw, re.S)
+    if m and not re.search(r"(?<!\\)\$[A-Za-z_{]", m.group(1)):
+        return re.sub(r"\\(.)", lambda x: {"n": "\n", "t": "\t", "r": "\r"}.get(x.group(1), x.group(1)), m.group(1))
+    return None
+
+
+def po_unescape(s: str) -> str:
+    return re.sub(r"\\(.)", lambda x: {"n": "\n", "t": "\t", "r": "\r"}.get(x.group(1), x.group(1)), s)
+
+
+def parse_po(text: str) -> dict[tuple[str, str], dict[str, Any]]:
+    """Entries of a .po/.pot file: (context, msgid) → plural, msgstr forms, fuzzy flag. The header is skipped."""
+    entries: dict[tuple[str, str], dict[str, Any]] = {}
+    cur: dict[str, Any] = {}
+    fuzzy = False
+    field: str | None = None
+
+    def flush() -> None:
+        nonlocal cur, fuzzy, field
+        if cur.get("msgid"):
+            forms = [cur[k] for k in sorted(k for k in cur if k.startswith("msgstr"))]
+            entries[(cur.get("msgctxt", ""), cur["msgid"])] = {"plural": cur.get("msgid_plural"), "msgstr": forms,
+                                                              "fuzzy": cur.get("fuzzy", False)}
+        cur, field = {}, None
+
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("#~"):
+            continue
+        if line.startswith("#"):
+            if any(k.startswith("msgstr") for k in cur):
+                flush()
+            if line.startswith("#,") and "fuzzy" in line:
+                fuzzy = True
+            continue
+        m = re.match(r'^(msgctxt|msgid_plural|msgid|msgstr(?:\[\d+\])?)\s+"(.*)"$', line)
+        if m:
+            key = m.group(1)
+            if key in ("msgctxt", "msgid") and any(k.startswith("msgstr") for k in cur):
+                flush()
+            if not cur:
+                cur["fuzzy"], fuzzy = fuzzy, False
+            cur[key] = po_unescape(m.group(2))
+            field = key
+        elif line.startswith('"') and line.endswith('"') and field:
+            cur[field] += po_unescape(line[1:-1])
+    flush()
+    return entries
+
+
+def parse_mo(data: bytes) -> dict[tuple[str, str], list[str]] | None:
+    """Translations of a compiled .mo file; None when the file is not a .mo."""
+    import struct
+    if len(data) < 28:
+        return None
+    for order in ("<", ">"):
+        magic, _rev, n, orig, trans = struct.unpack(order + "IIIII", data[:20])
+        if magic == 0x950412DE:
+            break
+    else:
+        return None
+    out: dict[tuple[str, str], list[str]] = {}
+    try:
+        for i in range(n):
+            ol, oo = struct.unpack(order + "II", data[orig + 8 * i: orig + 8 * i + 8])
+            tl, to = struct.unpack(order + "II", data[trans + 8 * i: trans + 8 * i + 8])
+            key = data[oo:oo + ol].decode("utf-8", errors="replace")
+            val = data[to:to + tl].decode("utf-8", errors="replace")
+            if not key:
+                continue
+            ctx, _, msgid = key.rpartition("\x04")
+            out[(ctx, msgid.split("\x00")[0])] = val.split("\x00")
+    except struct.error:
+        return None
+    return out
+
+
+def printf_args(text: str) -> set[tuple[str, str]]:
+    """printf placeholders by position: '%s of %d' and '%2$d von %1$s' both give {(1,s),(2,d)}."""
+    found, seq = set(), 0
+    for m in PRINTF.finditer(text.replace("%%", "")):
+        seq += 1
+        found.add((m.group(1) or str(seq), "d" if m.group(2) in "du" else m.group(2)))
+    return found
+
+
+def wp_components(project: Path, wp: dict[str, Any]) -> list[dict[str, Any]]:
+    """The site's own theme and plugins with their text domain and language folder."""
+    base = project / "wordpress"
+    comps = []
+    items = [("theme", str(wp.get("theme") or ""), base / "themes" / str(wp.get("theme") or ""), "style.css")]
+    items += [("plugin", str(s), base / "plugins" / str(s), f"{s}.php") for s in wp.get("plugins") or []]
+    for kind, slug, root, header_file in items:
+        if not slug or not root.is_dir():
+            continue
+        head = (root / header_file).read_text(encoding="utf-8", errors="replace")[:4000] if (root / header_file).exists() else ""
+        domain = re.search(r"Text Domain:\s*([\w-]+)", head)
+        path = re.search(r"Domain Path:\s*(\S+)", head)
+        comps.append({"kind": kind, "slug": slug, "root": root, "domain": domain.group(1) if domain else slug,
+                      "languages": root / (path.group(1).strip("/") if path else "languages")})
+    return comps
+
+
+def wp_files(root: Path, ignore: list[str], project: Path) -> list[Path]:
+    files = []
+    for f in sorted(root.rglob("*")):
+        if not f.is_file() or f.suffix not in (".php", ".html"):
+            continue
+        if WP_SKIP & set(f.relative_to(root).parts[:-1]):
+            continue
+        if any(fnmatch.fnmatch(f.relative_to(project).as_posix(), pat) for pat in ignore):
+            continue
+        files.append(f)
+    return files
+
+
+def wp_strings(comp: dict[str, Any], files: list[Path], project: Path) -> tuple[dict[tuple[str, str], dict[str, Any]], list[str], list[str]]:
+    """msgids of one component from its gettext calls; wrong or missing text domains are errors."""
+    found: dict[tuple[str, str], dict[str, Any]] = {}
+    errors: list[str] = []
+    warnings: list[str] = []
+    for f in files:
+        if f.suffix != ".php":
+            continue
+        content = f.read_text(encoding="utf-8", errors="replace")
+        rel = f.relative_to(project).as_posix()
+        for m in WP_CALL.finditer(content):
+            func = m.group(1)
+            args, _ = php_args(content, m.end())
+            line = content.count("\n", 0, m.start()) + 1
+            roles = WP_FUNCS[func]
+            if len(args) < len(roles):
+                errors.append(f"{rel}:{line} {func}() without text domain — add '{comp['domain']}' as the last argument")
+                continue
+            value = dict(zip(roles, args))
+            domain = php_string(value["d"])
+            if domain != comp["domain"]:
+                errors.append(f"{rel}:{line} {func}() uses text domain {value['d'][:40]} — this {comp['kind']} "
+                              f"translates '{comp['domain']}'")
+                continue
+            msgid = php_string(value["s"])
+            if msgid is None:
+                warnings.append(f"{rel}:{line} {func}() with a computed string cannot be translated — pass a literal")
+                continue
+            ctx = php_string(value["c"]) if "c" in value else ""
+            plural = php_string(value["p"]) if "p" in value else None
+            found.setdefault((ctx or "", msgid), {"plural": plural, "where": f"{rel}:{line}"})
+    return found, errors, warnings
+
+
+def wp_hardcoded(comp: dict[str, Any], files: list[Path], project: Path, same_ok: set[str]) -> list[str]:
+    """Visible text typed into theme/plugin markup instead of a gettext call."""
+    found = []
+    for f in files:
+        content = f.read_text(encoding="utf-8", errors="replace")
+        if "i18n-ignore-file" in content:
+            continue
+        blank = lambda m: re.sub(r"[^\n]", " ", m.group(0))  # noqa: E731 — keep line numbers
+        markup = PHP_BLOCK.sub(blank, content) if f.suffix == ".php" else content
+        markup = SCRIPT_STYLE.sub(blank, HTML_COMMENT.sub(blank, markup))
+        lines = content.splitlines()
+        rel = f.relative_to(project).as_posix()
+        hits: list[tuple[int, str]] = []
+        for m in HTML_TEXT.finditer(markup):
+            text = " ".join(m.group(1).split())
+            if is_ui_text(text, same_ok):
+                hits.append((markup.count("\n", 0, m.start(1) + len(m.group(1)) - len(m.group(1).lstrip())) + 1, text))
+        for m in ATTR_TEXT.finditer(markup):
+            value = m.group(2) if m.group(2) is not None else m.group(3)
+            if is_ui_text(value, same_ok):
+                hits.append((markup.count("\n", 0, m.start()) + 1, f'{m.group(1)}="{value}"'))
+        how = (f"move it into a pattern (patterns/*.php) with esc_html_e( '…', '{comp['domain']}' )" if f.suffix == ".html"
+               else f"wrap it in esc_html_e( '…', '{comp['domain']}' ) and translate it in the .po files")
+        for line_no, text in sorted(hits):
+            if "i18n-ignore" in " ".join(lines[max(0, line_no - 2):line_no]):
+                continue
+            found.append(f"{rel}:{line_no} hard-coded text \"{text[:70]}\" — {how}")
+    return found
+
+
+def find_po(comp: dict[str, Any], lang: str, wp_loc: str) -> Path | None:
+    names = []
+    for code in dict.fromkeys([wp_loc, lang.replace("-", "_"), lang]):
+        names += [f"{comp['domain']}-{code}.po", f"{code}.po"]
+    for name in names:
+        if (comp["languages"] / name).is_file():
+            return comp["languages"] / name
+    return None
+
+
+def check_wordpress(project: Path, spec: dict[str, Any]) -> tuple[list[str], list[str], dict[str, int]]:
+    loc = spec["locales"]
+    wp = spec["wordpress"]
+    source = loc.get("source_language") or loc["default"]
+    targets = [l for l in loc["supported"] if l != source]
+    name = str(spec.get("project_name") or "")
+    same_ok = {str(s).lower() for s in loc.get("same_ok") or []} | ({name.strip().lower()} if name else set())
+    errors: list[str] = []
+    warnings: list[str] = []
+    stats: dict[str, int] = {}
+    comps = wp_components(project, wp)
+    if not comps:
+        return [f"no theme or plugin of spec.wordpress found under {project / 'wordpress'}"], [], {}
+    for comp in comps:
+        label = f"{comp['kind']} {comp['slug']}"
+        files = wp_files(comp["root"], list(loc.get("ignore") or []), project)
+        strings, errs, warns = wp_strings(comp, files, project)
+        errors += errs
+        warnings += warns
+        errors += wp_hardcoded(comp, files, project, same_ok)
+        pots = sorted(comp["languages"].glob("*.pot")) if comp["languages"].is_dir() else []
+        for pot in pots:
+            for key, entry in parse_po(pot.read_text(encoding="utf-8", errors="replace")).items():
+                strings.setdefault(key, {"plural": entry["plural"], "where": pot.relative_to(project).as_posix()})
+        stats[label] = len(strings)
+        if not strings:
+            continue
+        rel_lang = comp["languages"].relative_to(project).as_posix()
+        for lang in targets:
+            wp_loc = wp_locale_of(lang, loc)
+            po = find_po(comp, lang, wp_loc)
+            if po is None:
+                expected = f"{wp_loc}.po" if comp["kind"] == "theme" else f"{comp['domain']}-{wp_loc}.po"
+                errors.append(f"{label}: no catalog for '{lang}' — expected {rel_lang}/{expected} "
+                              f"({len(strings)} string(s) in '{source}')")
+                continue
+            entries = parse_po(po.read_text(encoding="utf-8", errors="replace"))
+            rel_po = po.relative_to(project).as_posix()
+            missing = 0
+            for key, src in strings.items():
+                ctx, msgid = key
+                shown = f"\"{msgid[:60]}\"" + (f" (context {ctx})" if ctx else "")
+                entry = entries.get(key)
+                if entry is None:
+                    missing += 1
+                    if missing <= 40:
+                        errors.append(f"{rel_po}: missing translation {shown} ({src['where']})")
+                    continue
+                forms = entry["msgstr"]
+                if entry["fuzzy"]:
+                    errors.append(f"{rel_po}: {shown} is marked fuzzy — WordPress ignores it; review and remove the flag")
+                    continue
+                if not forms or any(not f.strip() for f in forms):
+                    errors.append(f"{rel_po}: {shown} is empty")
+                    continue
+                for form, ref in zip(forms, [msgid] + [src.get("plural") or msgid] * (len(forms) - 1)):
+                    if printf_args(form) != printf_args(ref) and not (len(forms) > 1 and not printf_args(form)):
+                        errors.append(f"{rel_po}: {shown} placeholders {sorted(f'%{i}${t}' for i, t in printf_args(form))} "
+                                      f"differ from {sorted(f'%{i}${t}' for i, t in printf_args(ref))}")
+                        break
+                if forms[0] == msgid and msgid.strip().lower() not in same_ok and looks_translatable(msgid):
+                    errors.append(f"{rel_po}: {shown} is not translated (same text as '{source}') — translate it "
+                                  "or list it in locales.same_ok")
+            if missing > 40:
+                errors.append(f"{rel_po}: {missing - 40} more missing translation(s)")
+            stale = [k for k in entries if k not in strings]
+            if stale:
+                warnings.append(f"{rel_po}: {len(stale)} entr(y/ies) no longer in the code (e.g. \"{stale[0][1][:40]}\")")
+            # WordPress reads the compiled file, not the .po.
+            mo, l10n = po.with_suffix(".mo"), po.with_name(po.stem + ".l10n.php")
+            if mo.is_file():
+                compiled = parse_mo(mo.read_bytes())
+                if compiled is None:
+                    errors.append(f"{mo.relative_to(project).as_posix()} is not a valid .mo file")
+                else:
+                    outdated = [k for k, e in entries.items() if not e["fuzzy"] and all(f.strip() for f in e["msgstr"])
+                                and compiled.get(k) != e["msgstr"]]
+                    if outdated:
+                        errors.append(f"{mo.relative_to(project).as_posix()} is out of date ({len(outdated)} entr(y/ies) "
+                                      f"differ from the .po, e.g. \"{outdated[0][1][:40]}\") — recompile: msgfmt -o "
+                                      f"{mo.name} {po.name} (or wp i18n make-mo)")
+            elif not l10n.is_file():
+                errors.append(f"{rel_po} is not compiled — WordPress reads {mo.name}: msgfmt -o {mo.name} {po.name} "
+                              "(or wp i18n make-mo)")
+    return errors, warnings, stats
+
+
 def cmd_static(args: argparse.Namespace) -> int:
     project = Path(args.project_dir).resolve()
     spec = load_spec(spec_path(project, args.spec))
@@ -355,6 +716,20 @@ def cmd_static(args: argparse.Namespace) -> int:
         return 3
     loc = spec["locales"]
     name = str(spec.get("project_name") or "")
+    if isinstance(spec.get("wordpress"), dict):
+        errors, warnings, stats = check_wordpress(project, spec)
+        for w in warnings[:30]:
+            print(f"  ⚠ {w}")
+        for e in errors:
+            print(f"  ✗ {e}")
+        summary = ", ".join(f"{c}: {n} strings" for c, n in stats.items()) or "no strings"
+        if errors:
+            log(f"error: {len(errors)} problem(s) in the gettext catalogs or templates — {summary}")
+            return 1
+        log(f"gettext catalogs complete and compiled for "
+            f"{', '.join(l for l in loc['supported'] if l != (loc.get('source_language') or loc['default']))} "
+            f"({summary}), no hard-coded text")
+        return 0
     cat_errors, warnings, stats = check_catalogs(project, loc, name)
     hard = hardcoded_texts(project, loc, name)
     for w in warnings[:30]:

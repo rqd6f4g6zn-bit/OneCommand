@@ -56,7 +56,9 @@ never stops for `/clear`. auto-clear SAVE is a silent checkpoint after every pha
 - `hooks/i18n-check.py` (spec `locales`): gate step `i18n` (static) — catalogs complete per language, no empty,
   copied or placeholder-mismatched values, no hard-coded JSX text; step `i18n-live` (tour) — `<html lang>`,
   hreflang + x-default, a language switch to the same page, screenshots per language and
-  `.onecommand/i18n/review.md`; `review-status` must pass before delivery.
+  `.onecommand/i18n/review.md`; `review-status` must pass before delivery. WordPress (spec `wordpress`): gettext
+  calls with the right text domain, `.po` per language with an up-to-date `.mo`, no text in template markup;
+  wp-gate.py runs both steps.
 - `hooks/wp-gate.py`: quality-gate.sh hands specs with a `wordpress` section to it — PHP lint, WordPress security
   rules (escaping, nonces, prepared SQL, ABSPATH guard, no remote fonts/CDNs, plugin budget), the real site on PHP's
   built-in server + SQLite (core via git, cached in ~/.onecommand/cache/wordpress), acceptance tests, UI tour.

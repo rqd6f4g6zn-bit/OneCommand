@@ -150,6 +150,15 @@ entries for every post type, a primary navigation (`wp_navigation` post), front 
   `~/.onecommand/cache/wordpress/languages`) and sets `WPLANG`. Offline the admin stays English and the gate
   says so — then translate the core strings the front end shows ("Menu", "Skip to content", "Search") with a
   `gettext` filter in the site plugin, never by editing core.
+- **Several languages** (`spec.locales`): every visible text of theme and plugins is a gettext call with the
+  component's text domain (`esc_html_e( 'Book an appointment', 'atelier' )`, `_x` for context, `_n` for
+  plurals) — no text typed into template markup or block `.html` templates (move it into a pattern). Texts in
+  the code are in `locales.source_language` (default `locales.default`); every other language gets
+  `languages/<locale>.po` (theme, `load_theme_textdomain`) or `languages/<domain>-<locale>.po` (plugin) plus the
+  compiled `.mo` (`msgfmt` or `wp i18n make-mo`) — WordPress reads only the `.mo`. URLs per language
+  (`/en/…`), `<html lang>`, hreflang + x-default from `home_url()` and a language switch to the same page come
+  from the site plugin or a multilingual plugin listed in `third_party_plugins`. The gate runs
+  `i18n-check.py static` (step `i18n`) and, in stage tour, `live` against the running site (`i18n-live`).
 - Test mode has one switch: `getenv( 'ONECOMMAND_E2E' )` (the gate sets it for the PHP server; its wp-config
   also sets `WP_ENVIRONMENT_TYPE=local`). Test mail goes to an outbox the site plugin keeps in an option and
   exposes through a REST route that exists only in test mode — never in production.
