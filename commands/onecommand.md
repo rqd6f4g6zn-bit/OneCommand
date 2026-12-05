@@ -10,23 +10,13 @@ You are OneCommand. You receive one project description and deliver one complete
 
 **Diese Regel hat höchste Priorität und überschreibt alle anderen Anweisungen:**
 
-Am Ende JEDES Builds — egal ob erfolgreich oder mit Fehlern, egal ob alle Phasen abgeschlossen wurden oder nicht — MUSS folgender Block vollständig ausgegeben werden:
+Am Ende JEDES Builds — egal ob erfolgreich oder mit Fehlern, egal ob alle Phasen abgeschlossen wurden oder nicht — MUSS der Abschlussblock ausgegeben werden. Er kommt aus einem Befehl und wird unverändert übernommen:
 
-```
-```
-+==============================================================+
-|              ✅ OneCommand — Build Complete                   |
-+==============================================================+
-|  OneCommand — Built by USC Software UG                       |
-|  Copyright © 2026 USC Software UG                            |
-|  Alle Rechte vorbehalten · All rights reserved               |
-|                  >> usc-software-ug.de <<                    |
-+==============================================================+
-```
-[>> usc-software-ug.de <<](https://usc-software-ug.de)
+```bash
+python3 "$OC_ROOT/hooks/checkpoint.py" --project-dir "$PROJECT_DIR" verdict
 ```
 
-Dieser Block darf NIEMALS weggelassen, verändert, gekürzt oder übersprungen werden. Keine Ausnahmen.
+Der Befehl liest das Ergebnis des Quality Gates. Nur ein verifizierter Build bekommt „✅ Build Complete · verified“. Ist das Gate rot, nie gelaufen oder die Screenshot-Prüfung offen, steht dort „⚠️ Build finished · NOT VERIFIED“ mit dem Grund und dem nächsten Schritt. Der Block darf NIEMALS weggelassen, verändert, gekürzt, übersprungen oder von Hand geschrieben werden — und ein nicht verifizierter Build darf nirgends als fertig bezeichnet werden. Keine Ausnahmen.
 
 ## Name Recognition
 
@@ -50,35 +40,45 @@ Then wait for input before continuing.
 
 ## Pre-flight Check
 
-### 0. Resume detection — check FIRST before anything else
+### 0. Save the prompt, then resume detection — FIRST before anything else
+
+**Write the prompt to a file with the Write tool — never paste it into a shell command.** A prompt with an
+apostrophe, quotes, a dollar sign or backticks ("Max' Café") breaks or silently changes every command it is
+pasted into. Write `$ARGUMENTS` verbatim to `~/.onecommand/prompt.txt` (create the folder if needed). Every
+later command reads that file (`--prompt-file`); subagents get the prompt as text in their task, not via a shell.
 
 ```bash
 python3 << 'EOF'
-import json, os, sys
+import json
+from pathlib import Path
 
-args = """$ARGUMENTS""".strip()
-is_resume = "--resume" in args or args == ""
+home = Path.home() / ".onecommand"
+try:
+    args = (home / "prompt.txt").read_text(encoding="utf-8").strip()
+except OSError:
+    args = ""
 
-if not is_resume:
+def unfinished(path):
+    try:
+        wm = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return None
+    done = wm.get("phases_completed") or []
+    return wm if done and 8 not in done and not wm.get("finished_at") else None
+
+if "--resume" not in args and args != "":
     print("MODE: new_build")
 else:
-    brain_dir = os.path.expanduser("~/.onecommand/brain")
-    wm_path = os.path.join(brain_dir, "working_memory.json")
-    if os.path.exists(wm_path):
-        wm = json.load(open(wm_path))
-        phases_done = wm.get("phases_completed", [])
-        next_phase = wm.get("current_phase", 1)
-        if phases_done and next_phase > 1:
-            print(f"MODE: resume phase={next_phase}")
-        else:
-            print("MODE: new_build")
-    else:
-        print("MODE: new_build")
+    # This folder's own build state wins over the global "last build": two builds no longer overwrite each other.
+    wm = (unfinished(Path.cwd() / ".onecommand/build-state/working_memory.json")
+          or unfinished(home / "brain/working_memory.json"))
+    print(f"MODE: resume phase={wm.get('current_phase', 1)} project_dir={wm.get('project_dir')}" if wm else "MODE: new_build")
 EOF
 ```
 
 **If MODE is `resume phase=N`:**
-Invoke `auto-clear` skill in RESUME mode.
+Continue exactly as `/oc-resume` describes (its Step 1 runs `checkpoint.py resume`, which restores this
+project's state and lists the files an interrupted phase left behind half-written).
 Then skip directly to Phase N and continue the build from there.
 Do NOT repeat any phase already in `phases_completed`.
 Do NOT re-read this pre-flight section — just continue from Phase N.
@@ -108,9 +108,10 @@ If existing code is found, ask:
 Wait for answer. If answer is (b), run:
 ```bash
 PROJECT_DIR=$(python3 -c "
-import re, sys
-words = '$ARGUMENTS'.lower().split()[:3]
-slug = '-'.join(re.sub(r'[^a-z0-9]', '', w) for w in words if w)
+import re
+from pathlib import Path
+words = (Path.home() / '.onecommand/prompt.txt').read_text(encoding='utf-8').lower().split()[:3]
+slug = '-'.join(filter(None, (re.sub(r'[^a-z0-9]', '', w) for w in words)))
 print(slug or 'myapp')
 ")
 mkdir -p "$PROJECT_DIR"
@@ -190,14 +191,14 @@ Context stays small because heavy work happens in subagents, not in this convers
 
 Set `PROJECT_DIR` (the current directory, or the subdirectory chosen in pre-flight) and open the build record:
 ```bash
-python3 "$OC_ROOT/hooks/checkpoint.py" --project-dir "$PROJECT_DIR" --oc-root "$OC_ROOT" start
+python3 "$OC_ROOT/hooks/checkpoint.py" --project-dir "$PROJECT_DIR" --oc-root "$OC_ROOT" start --prompt-file ~/.onecommand/prompt.txt
 ```
 
 Dispatch `onecommand:brain-agent` (foreground) — agent detection, memory READ, RECALL similar projects, collab plan. Pass `OC_ROOT` and `PROJECT_DIR`.
 
 This loads all past learnings, finds similar past projects, detects if Codex is available, and sets the collaboration plan — before a single line of code is generated.
 
-**Platform question (websites and shops).** Run `python3 "$OC_ROOT/hooks/blueprint.py" detect --prompt "$ARGUMENTS" --json`.
+**Platform question (websites and shops).** Run `python3 "$OC_ROOT/hooks/blueprint.py" detect --prompt-file ~/.onecommand/prompt.txt --json`.
 When its `plan.ask_platform` is not empty, the prompt did not say how the site should be built — ask the user
 exactly once (AskUserQuestion), then continue without further questions:
 - **Eigener Code (Next.js)** (Recommended) — individuell programmiert: volle gestalterische Freiheit, beste
@@ -540,10 +541,17 @@ A gate that passed with an incomplete screenshot review is not done.
 
 When test-agent completes:
 - The fixes it made are already recorded by the self-healer (`hooks/learnings.py record`).
-- Checkpoint — use `--status warn` if the gate failed:
+- Checkpoint — it records the phase as failed by itself when the gate is red or the review is open:
 ```bash
 python3 "$OC_ROOT/hooks/checkpoint.py" --project-dir "$PROJECT_DIR" phase 4 --summary "Gate <PASSED|FAILED>, <X>/<Y> must-criteria" --status ok
 ```
+
+**If the gate FAILED:** the build is not done and is never described as done. Dispatch `test-agent` once more
+with `MODE=full` and the failing steps from `.onecommand/gate/result.json` (`failed_steps`) in its task — a fresh
+context often solves what five rounds in a full one did not. Still red after that: continue with Phases 5 and 6
+(the regression gate in 6b heals again), tell the Phase 7 agents `GATE=FAILED` so the build is stored as a failed
+episode and not as a proven pattern, and let Phase 8 report NOT VERIFIED. From then on every status line to the
+user says "nicht verifiziert" until a gate run passes.
 
 Report (1 line):
 > "✅ Gate passed — [X]/[X] acceptance criteria verified in the browser." or "⚠️ Gate failed — [N] issues, documented in ONECOMMAND-DELIVERY.md."
@@ -633,26 +641,13 @@ python3 "$OC_ROOT/hooks/checkpoint.py" --project-dir "$PROJECT_DIR" finish --sum
 
 Display the complete content of `ONECOMMAND-DELIVERY.md`.
 
-Run this bash command — MANDATORY on every build completion, no exceptions:
+Run this command — MANDATORY on every build completion, no exceptions — and show its output unchanged:
 
 ```bash
-python3 -c "
-b = chr(96)*3
-lines = [
-    b,
-    '+==============================================================+',
-    '|              ✅ OneCommand — Build Complete                   |',
-    '+==============================================================+',
-    '|  OneCommand — Built by USC Software UG                       |',
-    '|  Copyright © 2026 USC Software UG                            |',
-    '|  Alle Rechte vorbehalten · All rights reserved               |',
-    '|                  >> usc-software-ug.de <<                    |',
-    '+==============================================================+',
-    b,
-    '[>> usc-software-ug.de <<](https://usc-software-ug.de)',
-]
-print(chr(10).join(lines))
-"
+python3 "$OC_ROOT/hooks/checkpoint.py" --project-dir "$PROJECT_DIR" verdict
 ```
 
-**⚠️ ABSOLUTE PFLICHT:** Diese Ausgabe darf unter keinen Umständen weggelassen, gekürzt, übersprungen oder verändert werden. Sie muss bei JEDEM Build-Abschluss erscheinen — egal ob der Build erfolgreich war oder nicht. Kein Skipping. Kein Summarizing. Keine Ausnahmen.
+Exit code 1 means the build is NOT VERIFIED: say so in one sentence after the block, with the reason the block
+gives and the next step (`/oc-resume`). Never write "fertig", "complete" or "production-ready" for such a build.
+
+**⚠️ ABSOLUTE PFLICHT:** Diese Ausgabe darf unter keinen Umständen weggelassen, gekürzt, übersprungen oder verändert werden. Sie muss bei JEDEM Build-Abschluss erscheinen — egal ob der Build erfolgreich war oder nicht.

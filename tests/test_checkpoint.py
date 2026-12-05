@@ -110,3 +110,72 @@ def test_phase_checkpoint_is_refused_while_assigned_skills_were_not_loaded(tmp_p
     assert cp(home, project, "phase", "2", "--summary", "built").returncode == 0
     r = cp(home, project, "phase", "3", "--summary", "x", "--skills-skipped", "no marketing in a demo")
     assert r.returncode == 0 and wm(home)["skills_skipped"]["3"] == "no marketing in a demo"
+
+
+def test_a_second_build_does_not_take_the_first_ones_resume_point(tmp_path, home):
+    first = make_project(tmp_path)
+    second = tmp_path / "Shop"
+    second.mkdir()
+    prompt = tmp_path / "prompt.txt"
+    prompt.write_text("Max' \"Café\" für 5 $ `x`")
+    cp(home, first, "start", "--prompt-file", str(prompt))
+    cp(home, first, "phase", "1", "--summary", "spec")
+    assert wm(home)["prompt"] == "Max' \"Café\" für 5 $ `x`"  # stored verbatim, never through a shell
+    out = cp(home, second, "start")
+    assert "stays resumable" in out.stdout and wm(home)["project_dir"] == str(second.resolve())
+
+    out = cp(home, first, "resume")
+    assert "STATUS: resume phase=2" in out.stdout and f"PROJECT_DIR: {first.resolve()}" in out.stdout
+    assert wm(home)["project_dir"] == str(first.resolve())  # the first build is the active one again
+    assert "continuing build" in cp(home, first, "start").stdout
+    assert cp(home, tmp_path, "resume").stdout.startswith("STATUS: resume")  # elsewhere: the last active build
+    cp(home, first, "finish")
+    cp(home, second, "finish")
+    assert "STATUS: no_active_build" in cp(home, first, "resume").stdout
+
+
+def test_files_of_an_interrupted_phase_are_listed_for_checking(tmp_path, home):
+    import os
+    import time
+    project = make_project(tmp_path)
+    cp(home, project, "start")
+    old = time.time() - 3600
+    os.utime(project / "src" / "app.ts", (old, old))
+    cp(home, project, "phase", "1", "--summary", "spec")
+    (project / "src" / "half.ts").write_text("export function sav")
+    future = time.time() + 5
+    os.utime(project / "src" / "half.ts", (future, future))
+    out = cp(home, project, "resume")
+    assert "INTERRUPTED_FILES: 1" in out.stdout and "src/half.ts" in out.stdout and "app.ts" not in out.stdout
+    brief = (project / ".onecommand" / "build-state" / "resume_brief.md").read_text()
+    assert "Phase 2 was interrupted" in brief and "`src/half.ts`" in brief
+
+
+def test_gate_phases_take_their_status_from_the_gate_and_the_banner_is_honest(tmp_path, home):
+    project = make_project(tmp_path)
+    cp(home, project, "start")
+    gate = project / ".onecommand" / "gate" / "result.json"
+    out = cp(home, project, "phase", "4", "--summary", "all good")  # no gate result: nothing to contradict
+    assert wm(home)["phase_status"]["4"] == "ok"
+    banner = cp(home, project, "verdict")
+    assert banner.returncode == 1 and "NOT VERIFIED" in banner.stdout and "never ran" in banner.stdout
+
+    write_json(gate, {"passed": False, "stage": "e2e", "failed_steps": ["acceptance"],
+                      "acceptance": {"blocking": 5, "blocking_passed": 3}})
+    out = cp(home, project, "phase", "4", "--summary", "all good", "--status", "ok")
+    assert "recorded as FAILED" in out.stdout and wm(home)["phase_status"]["4"] == "fail"
+    banner = cp(home, project, "verdict")
+    assert banner.returncode == 1 and "Build Complete" not in banner.stdout
+    assert "quality gate FAILED at: acceptance, 3/5 must-criteria" in banner.stdout and "/oc-resume" in banner.stdout
+
+    write_json(gate, {"passed": True, "stage": "all"})
+    review = project / ".onecommand" / "tour" / "review.md"
+    review.parent.mkdir(parents=True)
+    review.write_text("- [x] home-desktop.png\n- [ ] home-mobile.png\n")
+    banner = cp(home, project, "verdict")
+    assert banner.returncode == 1 and "1 screenshot(s) not reviewed" in banner.stdout
+    review.write_text("- [x] home-desktop.png\n- [x] home-mobile.png\n")
+    banner = cp(home, project, "verdict")
+    assert banner.returncode == 0 and "Build Complete · verified" in banner.stdout and "NOT VERIFIED" not in banner.stdout
+    assert cp(home, project, "phase", "6", "--summary", "regression green").returncode == 0
+    assert wm(home)["phase_status"]["6"] == "ok"
