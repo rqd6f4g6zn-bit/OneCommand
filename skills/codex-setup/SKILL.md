@@ -253,8 +253,8 @@ Output this exact text — MANDATORY:
 |  Starte deinen ersten Build mit:                             |
 |  /onecommand "Beschreibe dein Projekt"                       |
 |                                                              |
-|  OneCommand — Built by USC Software UG                       |
-|  Copyright © 2026 USC Software UG                            |
+|  OneCommand — Built by Urban Holding UG                      |
+|  Copyright © 2026 Urban Holding UG                           |
 |  Alle Rechte vorbehalten · All rights reserved               |
 |                  >> usc-software-ug.de <<                    |
 +==============================================================+

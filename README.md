@@ -1,6 +1,6 @@
 # OneCommand
 
-**by [USC Software UG](https://usc-software-ug.de)**
+**by [Urban Holding UG](https://usc-software-ug.de)**
 
 Build complete, production-ready software systems from a single prompt.
 
@@ -298,6 +298,6 @@ Every run stores learned patterns in `~/.onecommand/memory/`. Over time, OneComm
 ---
 
 <p align="center">
-  <b>OneCommand</b> — built by <a href="https://usc-software-ug.de"><b>USC Software UG</b></a><br>
-  <sub>Copyright © 2026 USC Software UG · Alle Rechte vorbehalten · All rights reserved</sub>
+  <b>OneCommand</b> — built by <a href="https://usc-software-ug.de"><b>Urban Holding UG</b></a><br>
+  <sub>Copyright © 2026 Urban Holding UG · Alle Rechte vorbehalten · All rights reserved</sub>
 </p>

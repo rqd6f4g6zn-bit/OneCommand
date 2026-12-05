@@ -80,4 +80,4 @@ Seit v1.7.0 findet OneCommand diese Fehlerklassen in jedem Build selbst.
 
 ---
 
-<p align="center"><sub>Gebaut mit <b>OneCommand</b> von <a href="https://usc-software-ug.de"><b>USC Software UG</b></a></sub></p>
+<p align="center"><sub>Gebaut mit <b>OneCommand</b> von <a href="https://usc-software-ug.de"><b>Urban Holding UG</b></a></sub></p>

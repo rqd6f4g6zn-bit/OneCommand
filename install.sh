@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 # OneCommand — Installer
-# USC Software UG — usc-software-ug.de
+# Urban Holding UG — usc-software-ug.de
 # =============================================================================
 # Idempotent: safe to run multiple times.
 # Files are synced by content, so re-running after `git pull` picks up every
@@ -148,7 +148,7 @@ write_if_missing() {
 echo ""
 rule
 box "OneCommand — Installer v${PLUGIN_VERSION}"
-box "USC Software UG · usc-software-ug.de"
+box "Urban Holding UG · usc-software-ug.de"
 [ "$DRY_RUN" = true ] && box "DRY RUN — nothing will be written"
 rule
 
@@ -656,8 +656,8 @@ if [ "$all_ok" = true ]; then
   box "Codex       : ~/.codex/skills/onecommand/"
   box "Memory      : ~/.onecommand/memory/"
   box ""
-  box "OneCommand — Built by USC Software UG"
-  box "Copyright © 2026 USC Software UG"
+  box "OneCommand — Built by Urban Holding UG"
+  box "Copyright © 2026 Urban Holding UG"
   box "Alle Rechte vorbehalten · All rights reserved"
   box ">> usc-software-ug.de <<"
   rule

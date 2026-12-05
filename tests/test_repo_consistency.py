@@ -87,7 +87,7 @@ def test_models_use_aliases_not_pinned_ids(path: Path):
 
 
 def test_no_personal_names_or_machine_paths():
-    """Docs, skills and install instructions name the company (USC Software UG), never a person
+    """Docs, skills and install instructions name the company (Urban Holding UG), never a person
     or the home directory of one machine."""
     personal = re.compile(r"/Users/[A-Za-z][^/\s]*|g\.urban|geronemo", re.I)
     tracked = subprocess.run(["git", "ls-files"], cwd=REPO, capture_output=True, text=True).stdout.split()
