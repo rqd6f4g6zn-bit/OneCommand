@@ -79,8 +79,8 @@ quality gate, remembers the live release, deploys (vercel CLI · flyctl · SSH +
 `releases/<id>` + `current` symlink · Coolify API v1), then checks the live URL — TLS, http→https, security
 headers, Impressum/Datenschutz linked and filled, mixed content, `ship.pages`, `ship.health_path`, Playwright
 tests tagged `@live` (read-only, never mutate production) — and rolls back + re-checks on failure. Output:
-`<project>/.onecommand/ship/result.json` (`status` live · rolled_back · failed), report.md, history.jsonl.
-Exit codes: 0 live · 1 rolled back · 2 preflight (nothing deployed) · 4 failed and not restored. Tokens only
+`<project>/.onecommand/ship/result.json` (`status` live · rolled_back · rollback_unverified · failed; `check` writes to `ship/check/`), report.md, history.jsonl.
+Exit codes: 0 live · 1 rolled back · 2 preflight (nothing deployed) · 4 failed and not restored (incl. a rollback whose re-check failed). Tokens only
 from the environment, redacted in every log. Never deploy unless the user asked for it.
 
 ## Domain Blueprints

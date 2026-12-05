@@ -36,7 +36,7 @@ EOF
 |---|---|
 | *(empty)* or `--target …` | Step 3, then `python3 "$OC_ROOT/hooks/ship.py" deploy --project-dir "$PROJECT_DIR" [flags]` |
 | `plan` | `python3 "$OC_ROOT/hooks/ship.py" plan --project-dir "$PROJECT_DIR" [flags]` |
-| `check <url>` | `python3 "$OC_ROOT/hooks/ship.py" check --project-dir "$PROJECT_DIR" --url <url>` |
+| `check <url>` | `python3 "$OC_ROOT/hooks/ship.py" check --project-dir "$PROJECT_DIR" --url <url>` (writes `.onecommand/ship/check/`) |
 | `rollback [--to <ref>]` | `python3 "$OC_ROOT/hooks/ship.py" rollback --project-dir "$PROJECT_DIR" [--to <ref>]` |
 | `status` | `python3 "$OC_ROOT/hooks/ship.py" status --project-dir "$PROJECT_DIR"` |
 
@@ -47,7 +47,7 @@ Read the verdict from the exit code and `.onecommand/ship/result.json` — never
 | 0 | live, every check passed | the URL and the warnings from report.md |
 | 1 | a live check failed, the previous release is back online | which checks failed, that visitors see the old version, the fix (Step 4) |
 | 2 | preflight problem — nothing was deployed | the missing items exactly as printed |
-| 4 | failed and NOT restored (first deploy, `--no-rollback`, or the rollback failed) | that the broken release is online, what to restore by hand |
+| 4 | failed and NOT restored (first deploy, `--no-rollback`, the rollback failed, or the restored release fails its checks: `rollback_unverified`) | that the site may be broken now, what to restore by hand |
 
 ## Step 3 — Before the first deploy
 

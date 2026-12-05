@@ -54,7 +54,8 @@ Commands:
 Output: <project>/.onecommand/ship/result.json, report.md, errors.txt, <step>.log, history.jsonl
 
 Exit codes: 0 live and passed · 1 failed, previous release restored · 2 usage / preflight error
-(nothing deployed) · 4 failed and not restored (first deploy, --no-rollback or rollback failed)
+(nothing deployed) · 4 failed and not restored (first deploy, --no-rollback, rollback failed or the
+restored release failed its checks). `check` writes to .onecommand/ship/check/, never over the deploy result.
 """
 
 from __future__ import annotations
@@ -200,6 +201,8 @@ def fetch(url: str, *, cafile: str | None = None, follow: bool = True, timeout: 
     chain: list[tuple[str, int]] = []
     start = time.monotonic()
     current = url
+    origin = urllib.parse.urlsplit(url)[:2]
+    extra = dict(headers or {})
     for _ in range(max_redirects + 1):
         parts = urllib.parse.urlsplit(current)
         if parts.scheme not in ("http", "https"):
@@ -213,7 +216,7 @@ def fetch(url: str, *, cafile: str | None = None, follow: bool = True, timeout: 
         path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
         try:
             conn.request(method, path, headers={"User-Agent": USER_AGENT, "Accept": "text/html,*/*",
-                                                "Accept-Encoding": "identity", **(headers or {})})
+                                                "Accept-Encoding": "identity", **extra})
             resp = conn.getresponse()
             body = resp.read(MAX_BODY) if method != "HEAD" else b""
             status, hdrs = resp.status, resp.getheaders()
@@ -223,6 +226,8 @@ def fetch(url: str, *, cafile: str | None = None, follow: bool = True, timeout: 
         location = dict((k.lower(), v) for k, v in hdrs).get("location")
         if follow and status in (301, 302, 303, 307, 308) and location:
             current = urllib.parse.urljoin(current, location)
+            if urllib.parse.urlsplit(current)[:2] != origin:
+                extra = {}  # never forward probe tokens or other caller headers to another origin
             continue
         return Response(current, status, hdrs, body, time.monotonic() - start, chain)
     raise ValueError(f"more than {max_redirects} redirects from {url}")
@@ -398,6 +403,8 @@ def check_legal_page(home: Response, pattern: re.Pattern[str], fallbacks: list[s
             return "fail", f"{link} does not name {legal_name}"
         if re.search(r"§\s*5\s*TMG", text):
             return "warn", f"{link} cites § 5 TMG — replaced by § 5 DDG since 14 May 2024"
+        if not legal_name:
+            return "warn", f"{link} reachable, but ship.legal_name is not set — the operator's name was not verified"
     return "pass", link
 
 
@@ -438,12 +445,16 @@ def live_checks(url: str, spec_ship: dict[str, Any], report: Report, phase: str,
     for path in spec_ship.get("pages") or []:
         target = urllib.parse.urljoin(url, path)
         try:
-            code = fetch(target, cafile=cafile).status
+            page = fetch(target, cafile=cafile)
         except (OSError, ValueError, http.client.HTTPException) as exc:
             bad.append(f"{path}: {exc.__class__.__name__}")
             continue
-        if code == 404 or code >= 500:
-            bad.append(f"{path}: {code}")
+        if page.status == 404 or page.status >= 500:
+            bad.append(f"{path}: {page.status}")
+        elif page.status == 200 and "html" in page.headers.get("content-type", "html"):
+            status, detail = check_mixed(page)
+            if status == "fail":
+                bad.append(f"{path}: mixed content — {detail}")
     if spec_ship.get("pages"):
         ok = report.record("pages", "fail" if bad else "pass",
                            "; ".join(bad) if bad else f"{len(spec_ship['pages'])} page(s) reachable", phase) and ok
@@ -967,8 +978,9 @@ def gate_problem(project: Path) -> str | None:
         return f"{f} is not valid JSON"
     if not gate.get("passed"):
         return f"the last quality gate failed ({', '.join(gate.get('failed_steps') or []) or 'see errors.txt'})"
-    if gate.get("stage") == "static":
-        return "only the static gate ran — run hooks/quality-gate.sh --stage all before shipping"
+    if gate.get("stage") not in ("all", "ml"):  # ml-gate.py runs every step in one stage
+        return (f"the last gate ran only stage '{gate.get('stage')}' — run hooks/quality-gate.sh --stage all "
+                "before shipping")
     return None
 
 
@@ -997,7 +1009,8 @@ def write_result(project: Path, out: Path, result: dict[str, Any], report: Repor
         fh.write(json.dumps({k: result.get(k) for k in ("finished_at", "target", "url", "status", "previous_ref",
                                                          "deployed_ref", "rollback")}, ensure_ascii=False) + "\n")
     labels = {"live": "✅ LIVE", "rolled_back": "↩️ ROLLED BACK", "failed": "❌ FAILED — NOT RESTORED",
-              "checked": "✅ CHECKS PASSED", "check_failed": "❌ CHECKS FAILED"}
+              "checked": "✅ CHECKS PASSED", "check_failed": "❌ CHECKS FAILED",
+              "rollback_unverified": "❌ ROLLBACK NOT VERIFIED"}
     lines = [f"# Ship report — {labels.get(result['status'], result['status'])}", "",
              f"- Target: {result.get('target') or '–'}", f"- URL: {result.get('url') or '–'}",
              f"- Previous release: {result.get('previous_ref') or '– (first deploy)'}",
@@ -1130,26 +1143,35 @@ def cmd_deploy(args: argparse.Namespace) -> int:
     rb_ok, rb_detail = provider.rollback(result["previous_ref"])
     result["rollback"] = {"ok": rb_ok, "detail": rb_detail, "to": result["previous_ref"]}
     report.record("rollback", "pass" if rb_ok else "fail", rb_detail, "rollback")
+    verified = False
     if rb_ok and result["url"]:
         up, why = wait_until_up(result["url"], args.cafile, args.wait)
         report.record("reachable", "pass" if up else "fail", f"{result['url']} → {why}", "rollback")
         if up:
             # the previous release is checked without browser tests: it may predate today's @live suite
-            live_checks(result["url"], cfg, report, "rollback", cafile=args.cafile, project=None, run_browser=False,
-                        runner=None)
-    result["status"] = "rolled_back" if rb_ok else "failed"
-    write_result(project, out, result, report)
-    if rb_ok:
+            verified = live_checks(result["url"], cfg, report, "rollback", cafile=args.cafile, project=None,
+                                   run_browser=False, runner=None)
+    result["rollback"]["verified"] = verified
+    if rb_ok and verified:
+        result["status"] = "rolled_back"
+        write_result(project, out, result, report)
         log(f"↩️  ROLLED BACK to {result['previous_ref']} — the new release failed {', '.join(failed)} "
             f"({out / 'report.md'})")
         return EXIT_ROLLED_BACK
-    log(f"❌ FAILED and the rollback failed too — restore by hand: {rb_detail}")
+    result["status"] = "rollback_unverified" if rb_ok else "failed"
+    write_result(project, out, result, report)
+    if rb_ok:
+        log(f"❌ the platform accepted the rollback to {result['previous_ref']}, but the restored release failed "
+            f"{', '.join(report.failed('rollback'))} — check the site by hand ({out / 'report.md'})")
+    else:
+        log(f"❌ FAILED and the rollback failed too — restore by hand: {rb_detail}")
     return EXIT_NOT_RESTORED
 
 
 def cmd_check(args: argparse.Namespace) -> int:
     project = Path(args.project_dir).resolve()
-    out = Path(args.out).resolve() if args.out else project / ".onecommand" / "ship"
+    # own directory: a check must never overwrite the deploy result that `rollback` reads
+    out = Path(args.out).resolve() if args.out else project / ".onecommand" / "ship" / "check"
     spec = load_spec(project) if (project / SPEC_FILE).exists() else {}
     cfg = dict(spec.get("ship") or {})
     url = args.url or cfg.get("url")

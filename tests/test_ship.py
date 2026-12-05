@@ -61,6 +61,7 @@ class Site:
 
     def __init__(self, certs: dict[str, Path], mode_file: Path):
         self.mode_file = mode_file
+        self.redirect_to = ""
         mode_file.write_text("good")
         site = self
 
@@ -88,6 +89,10 @@ class Site:
                     return self.reply(200, f"<html><body><h1>Datenschutz</h1><p>{PRIVACY}</p></body></html>", headers)
                 if path in ("/api/health", "/kontakt"):
                     return self.reply(200, "ok", headers)
+                if path == "/galerie":
+                    return self.reply(200, '<img src="http://cdn.example.com/a.jpg">', headers)
+                if path == "/redirect-health":
+                    return self.reply(302, "", {**headers, "Location": site.redirect_to})
                 return self.reply(404, "not found", headers)
 
             def reply(self, code, body, headers):
@@ -124,6 +129,7 @@ class FakeApi:
 
     def __init__(self, routes: dict[tuple[str, str], tuple[int, object]], on_call=None):
         self.calls: list[tuple[str, str, str]] = []
+        self.headers: list[dict[str, str]] = []
         api = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -134,6 +140,7 @@ class FakeApi:
                 length = int(self.headers.get("Content-Length") or 0)
                 body = self.rfile.read(length).decode() if length else ""
                 api.calls.append((method, self.path, body))
+                api.headers.append(dict(self.headers))
                 if on_call:
                     on_call(method, self.path, body)
                 for (m, prefix), (code, payload) in routes.items():
@@ -179,8 +186,12 @@ def project(tmp_path: Path, ship: dict, gate_passed: bool = True) -> Path:
     return p
 
 
-def result(p: Path) -> dict:
-    return json.loads((p / ".onecommand" / "ship" / "result.json").read_text())
+def result(p: Path, sub: str = "") -> dict:
+    return json.loads((p / ".onecommand" / "ship" / sub / "result.json").read_text())
+
+
+def checked(p: Path) -> dict:
+    return result(p, "check")
 
 
 def steps(res: dict, phase: str = "deploy") -> dict[str, str]:
@@ -195,14 +206,14 @@ def test_check_passes_on_a_compliant_site(site, certs, tmp_path):
     r = py("ship.py", "check", "--project-dir", str(p), "--cafile", str(certs["ca"]), "--no-browser",
            env=base_env(tmp_path))
     assert r.returncode == 0, r.stdout
-    res = result(p)
+    res = checked(p)
     assert res["status"] == "checked" and res["passed"]
     s = steps(res)
     for step in ("tls", "home", "header-hsts", "header-csp", "header-nosniff", "header-framing", "header-referrer",
                  "mixed-content", "impressum", "datenschutz", "pages", "health"):
         assert s[step] == "pass", (step, r.stdout)
     assert s["http-redirect"] == "skipped"  # custom port
-    assert "✅ CHECKS PASSED" in (p / ".onecommand" / "ship" / "report.md").read_text()
+    assert "✅ CHECKS PASSED" in (p / ".onecommand" / "ship" / "check" / "report.md").read_text()
 
 
 def test_check_fails_on_missing_csp_and_impressum_link(site, certs, tmp_path):
@@ -211,11 +222,11 @@ def test_check_fails_on_missing_csp_and_impressum_link(site, certs, tmp_path):
     r = py("ship.py", "check", "--project-dir", str(p), "--cafile", str(certs["ca"]), "--no-browser",
            env=base_env(tmp_path))
     assert r.returncode == 1
-    s = steps(result(p))
+    s = steps(checked(p))
     assert s["header-csp"] == "fail"
     assert s["impressum"] == "fail"
     assert "exists but the home page does not link to it" in r.stdout
-    assert "header-csp" in (p / ".onecommand" / "ship" / "errors.txt").read_text()
+    assert "header-csp" in (p / ".onecommand" / "ship" / "check" / "errors.txt").read_text()
 
 
 def test_impressum_placeholder_and_missing_legal_name_fail(site, certs, tmp_path):
@@ -235,7 +246,7 @@ def test_untrusted_certificate_fails_tls(site, tmp_path):
     p = project(tmp_path, {"url": site.url})
     r = py("ship.py", "check", "--project-dir", str(p), "--no-browser", env=base_env(tmp_path))
     assert r.returncode == 1
-    assert steps(result(p))["tls"] == "fail"
+    assert steps(checked(p))["tls"] == "fail"
     assert "certificate not trusted" in r.stdout
 
 
@@ -246,7 +257,7 @@ def test_live_e2e_warns_without_tagged_tests(site, certs, tmp_path):
     (p / "e2e" / "a.spec.ts").write_text("test('AC-001 register', async () => {})\n")
     r = py("ship.py", "check", "--project-dir", str(p), "--cafile", str(certs["ca"]), env=base_env(tmp_path))
     assert r.returncode == 0, r.stdout
-    assert steps(result(p))["live-e2e"] == "warn"
+    assert steps(checked(p))["live-e2e"] == "warn"
     assert "no acceptance test tagged @live" in r.stdout
 
 
@@ -451,3 +462,74 @@ def test_coolify_deploy_poll_and_rollback(site, certs, tmp_path):
 def test_status_without_ship(tmp_path):
     r = py("ship.py", "status", "--project-dir", str(tmp_path))
     assert r.returncode == 3 and "No ship yet" in r.stdout
+
+
+# ─── review findings ─────────────────────────────────────────────────────────
+
+def test_rollback_that_does_not_restore_a_working_site_is_exit_4(site, certs, tmp_path, vercel_api):
+    bin_dir, calls = tmp_path / "bin", tmp_path / "calls"
+    make_executable(bin_dir / "vercel", f"""#!/bin/sh
+echo "$@" >> {calls}
+case "$1" in
+  deploy) echo bad > {site.mode_file}; echo "Production: https://demo-abc123.vercel.app" ;;
+  rollback) echo "Success!" ;;
+esac
+""")
+    p = vercel_project(tmp_path, site)
+    r = py("ship.py", "deploy", "--project-dir", str(p), "--cafile", str(certs["ca"]), "--no-browser", "--wait", "5",
+           env=base_env(tmp_path, bin_dir, VERCEL_TOKEN=TOKEN, VERCEL_API_URL=vercel_api.url))
+    assert r.returncode == 4, r.stdout
+    res = result(p)
+    assert res["status"] == "rollback_unverified" and res["rollback"]["verified"] is False
+    assert "ROLLBACK NOT VERIFIED" in (p / ".onecommand" / "ship" / "report.md").read_text()
+
+
+def test_check_does_not_overwrite_the_deploy_result(site, certs, tmp_path, vercel_api):
+    bin_dir, calls = tmp_path / "bin", tmp_path / "calls"
+    fake_vercel(bin_dir, site.mode_file, "good", calls)
+    p = vercel_project(tmp_path, site)
+    env = base_env(tmp_path, bin_dir, VERCEL_TOKEN=TOKEN, VERCEL_API_URL=vercel_api.url)
+    assert py("ship.py", "deploy", "--project-dir", str(p), "--cafile", str(certs["ca"]), "--no-browser",
+              "--wait", "5", env=env).returncode == 0
+    assert py("ship.py", "check", "--project-dir", str(p), "--cafile", str(certs["ca"]), "--no-browser",
+              env=env).returncode == 0
+    assert result(p)["previous_ref"] == "dpl_previous"
+    r = py("ship.py", "rollback", "--project-dir", str(p), env=env)
+    assert r.returncode == 0, r.stdout
+    assert "rollback dpl_previous" in calls.read_text()
+
+
+def test_missing_legal_name_is_a_warning(site, certs, tmp_path):
+    p = project(tmp_path, {"url": site.url})
+    r = py("ship.py", "check", "--project-dir", str(p), "--cafile", str(certs["ca"]), "--no-browser",
+           env=base_env(tmp_path))
+    assert r.returncode == 0
+    assert steps(checked(p))["impressum"] == "warn" and "legal_name is not set" in r.stdout
+
+
+def test_partial_gate_stage_blocks_the_deploy(site, tmp_path):
+    p = project(tmp_path, {"target": "vercel", "url": site.url})
+    write_json(p / ".onecommand" / "gate" / "result.json", {"passed": True, "stage": "e2e"})
+    r = py("ship.py", "plan", "--project-dir", str(p), env={"VERCEL_TOKEN": TOKEN})
+    assert r.returncode == 2 and "ran only stage 'e2e'" in r.stdout
+
+
+def test_mixed_content_on_a_configured_page_fails(site, certs, tmp_path):
+    p = project(tmp_path, {"url": site.url, "legal_name": LEGAL, "pages": ["/", "/galerie"]})
+    r = py("ship.py", "check", "--project-dir", str(p), "--cafile", str(certs["ca"]), "--no-browser",
+           env=base_env(tmp_path))
+    assert r.returncode == 1
+    assert steps(checked(p))["pages"] == "fail" and "/galerie: mixed content" in r.stdout
+
+
+def test_probe_token_is_not_sent_to_another_origin(site, certs, tmp_path):
+    api = FakeApi({("GET", "/"): (200, {"ok": True})})
+    site.redirect_to = f"{api.url}/health"
+    try:
+        p = project(tmp_path, {"url": site.url, "legal_name": LEGAL, "health_path": "/redirect-health"})
+        py("ship.py", "check", "--project-dir", str(p), "--cafile", str(certs["ca"]), "--no-browser",
+           env=base_env(tmp_path, MONITORING_PROBE_TOKEN="probe-secret-123"))
+    finally:
+        api.close()
+    assert api.calls, "the redirect target was not requested"
+    assert all("probe-secret-123" not in json.dumps(h) for h in api.headers)
