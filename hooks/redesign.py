@@ -1888,6 +1888,121 @@ def check_photos(manifest: dict[str, Any]) -> list[str]:
     return errors
 
 
+# ─── direct connection to the Google business profile (admin module) ──────────
+#
+# Without the operator's approval only reading works (Places API with our key). Writing — opening hours, posts,
+# review replies, photos — needs the operator to grant access via OAuth (scope business.manage) and Google to
+# approve the Cloud project for the Business Profile APIs (quota is 0 until then).
+
+GBP_FEATURE = "google-profile"
+GBP_SCOPE = "https://www.googleapis.com/auth/business.manage"
+RE_GOOGLE_SECRET = re.compile(r"GOCSPX-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}")
+
+
+def google_profile_module(link: str, known: bool) -> dict[str, Any]:
+    """The spec parts of the Google profile connection: feature, its features, criteria, integration notes."""
+    profile_link = link or "<Link zum Google-Profil>"
+    return {
+        "feature": GBP_FEATURE,
+        "module_features": [
+            "Öffentliche Seite: Öffnungszeiten, Bewertungsschnitt und -anzahl aus dem Google-Profil (Places API, "
+            "serverseitig mit GOOGLE_MAPS_API_KEY, höchstens 30 Tage zwischengespeichert, Google als Quelle "
+            "genannt); ohne Schlüssel oder bei Ausfall die eigenen Daten aus der Verwaltung",
+            "Link „Auf Google ansehen / bewerten“ zum Profil, keine Bewertungstexte auf der Seite",
+            "Verwaltung › Google-Profil: Verbindungsstatus, Button „Mit Google verbinden“ (OAuth, Scope "
+            "business.manage, Einwilligung des Inhabers), Trennen jederzeit",
+            "Mit Freigabe: Öffnungszeiten und Sonderöffnungszeiten (Feiertage, Urlaub) in der Verwaltung pflegen und "
+            "an Google übertragen (Business Information API, locations.patch)",
+            "Mit Freigabe: Beiträge und Angebote veröffentlichen (Local Posts), neue Bewertungen anzeigen und "
+            "beantworten (Reviews), Fotos hochladen, Kennzahlen (Aufrufe, Anrufe, Routen) anzeigen",
+            "Änderungen werden als Aufträge gespeichert (ausstehend/übertragen/fehlgeschlagen mit Grund) und erneut "
+            "versucht; Google-Limit 10 Änderungen pro Minute und Profil",
+            "OAuth-Token verschlüsselt in der Datenbank, Client-ID/Secret nur aus der Umgebung, Protokoll jeder "
+            "Übertragung im Audit-Log",
+        ],
+        "criteria": [
+            {"priority": "must", "title": "Opening hours on the website match the business data and link the Google profile",
+             "verification": "e2e", "start": "/", "requires_auth": False,
+             "steps": ["Open the front page", "Scroll to the opening hours"],
+             "expected": ["Every weekday from the business data is listed with its hours",
+                          f"A link 'Auf Google ansehen' points to {profile_link}"]},
+            {"priority": "must", "title": "Admin shows the Google profile connection and starts the owner's consent",
+             "verification": "e2e", "start": "/admin/google-profil", "requires_auth": True,
+             "steps": ["Log in as the owner", "Open 'Google-Profil' in the admin navigation"],
+             "expected": ["Text 'Nicht verbunden' is visible",
+                          "Button 'Mit Google verbinden' links to accounts.google.com with scope business.manage"]},
+            {"priority": "must", "title": "Changed opening hours are queued for transfer to Google",
+             "verification": "api", "requires_auth": True,
+             "steps": ["As the owner, PUT /api/admin/opening-hours with Saturday 08:00–14:00",
+                       "GET /api/admin/google-profile/sync-jobs"],
+             "expected": ["Status 200 for the change",
+                          "A sync job for the opening hours with status 'pending' or 'not_connected' is listed"]},
+            {"priority": "should", "title": "Rating summary shows Google's average and count without review texts",
+             "verification": "e2e", "start": "/", "requires_auth": False,
+             "steps": ["Open the front page with cached Places data (rating 4.7, 38 reviews)"],
+             "expected": ["Text '4,7' and '38 Google-Bewertungen' is visible",
+                          "No reviewer name and no review text is shown"]},
+        ],
+        "integration": {
+            "connectable": [
+                "Google-Unternehmensprofil lesend (Places API): Öffnungszeiten, Bewertungsschnitt, Fotos — nur ein "
+                "API-Schlüssel, keine Freigabe des Inhabers nötig",
+                "Google-Unternehmensprofil schreibend (Business Profile APIs, OAuth business.manage): Öffnungszeiten, "
+                "Beiträge, Antworten auf Bewertungen, Fotos, Kennzahlen — nach Freigabe des Inhabers und Zulassung des "
+                "Google-Cloud-Projekts",
+            ],
+            "not_possible": [
+                "Bewertungen löschen oder bearbeiten — nur antworten oder bei Google melden",
+                "Profil ohne Freigabe des Inhabers ändern",
+            ],
+        },
+        "section": {
+            "profile_link": link or None,
+            "profile_known": known,
+            "read_without_consent": ["Öffnungszeiten", "Bewertungsschnitt und Anzahl", "Fotos", "Anschrift, Telefon",
+                                     "Kategorie"],
+            "after_owner_consent": ["Öffnungszeiten und Sonderöffnungszeiten ändern", "Beiträge/Angebote veröffentlichen",
+                                    "Bewertungen lesen und beantworten", "Fotos hochladen",
+                                    "Kennzahlen (Aufrufe, Anrufe, Routen, Webseiten-Klicks)"],
+            "apis": {"read": "Places API (New) — Place Details mit place_id",
+                     "write": "Business Profile APIs: Account Management, Business Information (locations.patch), "
+                              "v4 localPosts / reviews / media, Performance"},
+            "oauth_scope": GBP_SCOPE,
+            "env": ["GOOGLE_MAPS_API_KEY", "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"],
+            "operator_steps": [
+                "Google-Cloud-Projekt anlegen, Places API (New) aktivieren, API-Schlüssel auf die Server-IP beschränken",
+                "Zugang zu den Business Profile APIs beantragen (Prüfung bis 14 Tage, vorher Kontingent 0)",
+                "OAuth-Zustimmungsbildschirm einrichten (sensibler Scope business.manage)",
+                "Inhaber meldet sich in der Verwaltung mit dem Google-Konto an, das das Profil verwaltet",
+            ],
+            "rules": "Keine Bewertungstexte oder Namen von Bewertenden auf der Seite; Places-Daten höchstens 30 Tage "
+                     "zwischenspeichern und Google als Quelle nennen; Schlüssel und Secrets nie im Code.",
+        },
+    }
+
+
+def add_google_profile(draft: dict[str, Any], module: dict[str, Any]) -> None:
+    """Adds the module to a draft spec: feature, its features, criteria with continuing ids, integrations."""
+    if module["feature"] not in draft["features"]:
+        draft["features"].append(module["feature"])
+    draft.setdefault("module_features", {})[module["feature"]] = module["module_features"]
+    crits = draft.setdefault("acceptance_criteria", [])
+    used = [int(c["id"][3:]) for c in crits if re.fullmatch(r"AC-\d+", str(c.get("id", "")))]
+    nxt = max(used, default=0) + 1
+    for i, c in enumerate(module["criteria"]):
+        crits.append({"id": f"AC-{nxt + i:03d}", "feature": module["feature"],
+                      "source": f"redesign:{module['feature']}/{i}", **c})
+    integ = draft.setdefault("integrations", {"connectable": [], "export_only": [], "not_possible": []})
+    for key, items in module["integration"].items():
+        integ.setdefault(key, [])
+        integ[key] += [x for x in items if x not in integ[key]]
+    deps = draft.setdefault("production_dependencies", [])
+    for dep in ("google-places", "oauth-google-business-profile"):
+        if dep not in deps:
+            deps.append(dep)
+
+
+
 # ─── facts ────────────────────────────────────────────────────────────────────
 
 LEGAL_FORMS = (r"GmbH\s*&\s*Co\.\s*KG|UG\s*\(haftungsbeschränkt\)|gGmbH|GmbH|AG|KGaA|KG|OHG|GbR|PartG(?:\s*mbB)?|"
@@ -2525,6 +2640,16 @@ def build_plan(site: dict[str, Any], facts: dict[str, Any], research: dict[str, 
         draft["to_verify"].append(f"Fotos des Betriebs: Einwilligung des Betreibers für {len(open_consent)} Foto(s) "
                                   f"einholen und mit redesign.py photos consent --note … festhalten — bis dahin "
                                   f"Stockfotos verwenden")
+    plink = (site.get("profile") or {}).get("link") or next(
+        (f["value"].split(": ", 1)[-1] for f in merged if f["field"] == "Social Media"
+         and re.search(r"google\.|share\.google|goo\.gl|g\.page", f["value"])), "")
+    gbp = google_profile_module(plink, bool(plink))
+    add_google_profile(draft, gbp)
+    if not plink:
+        draft["to_verify"].append("Google-Profil: Link zum Unternehmensprofil beim Betreiber erfragen (für Anbindung "
+                                  "und Link auf der Seite)")
+    draft["to_verify"].append("Google-Profil-Anbindung: Inhaber muss den Zugang per Google-Anmeldung freigeben; "
+                              "Zugang zu den Business Profile APIs beantragen (bis 14 Tage)")
     phone = first(merged, "Telefon")
     header = {"name": name, "navigation": [p for p in draft["pages"] if "[" not in p and p.count("/") == 1][:7]}
     if phone:
@@ -2539,6 +2664,7 @@ def build_plan(site: dict[str, Any], facts: dict[str, Any], research: dict[str, 
                         "website": (site.get("profile") or {}).get("website") or None}}
            if site.get("profile") else {}),
         "header": header,
+        "google_business_profile": gbp["section"],
         "crawled_at": site.get("crawled_at"),
         "old_platform": site.get("platform") or "unbekannt",
         "pages_read": len(old_pages),
@@ -2614,6 +2740,14 @@ def brief_markdown(plan: dict[str, Any], draft: dict[str, Any], site: dict[str, 
         where = f"{src.get('type')}: {src.get('url') or ''}"
         value = f["value"].replace("|", "/")
         lines.append(f"| {f['id']} | {f['field']} | {value[:90]} | {where} | {'ja' if f.get('show') else 'nein'} |")
+    g = r.get("google_business_profile")
+    if g:
+        lines += ["", "## Anbindung Google-Profil", "",
+                  f"- Profil: {g.get('profile_link') or 'Link noch offen'}",
+                  f"- Ohne Freigabe (nur lesen, Places API): {', '.join(g['read_without_consent'])}",
+                  f"- Nach Freigabe des Inhabers (OAuth, {g['oauth_scope'].rsplit('/', 1)[-1]}): "
+                  f"{', '.join(g['after_owner_consent'])}",
+                  *(f"- Schritt: {s}" for s in g["operator_steps"])]
     ph = r.get("photos")
     lines += ["", "## Fotos", ""]
     if ph:
@@ -2817,6 +2951,14 @@ def check(spec: dict[str, Any], project: Path | None, base: Path) -> tuple[list[
                 if old and old not in low:
                     errors.append(f"redirect {x.get('from')} → {x.get('to')} is not defined in the project "
                                   f"(next.config redirects(), permanent: true)")
+    if r.get("google_business_profile") and GBP_FEATURE not in (spec.get("features") or []):
+        errors.append(f"the Google profile connection was planned (redesign.google_business_profile) but the feature "
+                      f"'{GBP_FEATURE}' is missing from features — keep the module")
+    if project:
+        leak = RE_GOOGLE_SECRET.search(text)
+        if leak:
+            errors.append(f"a Google API key or OAuth client secret is in the code ({leak.group(0)[:8]}…) — read it "
+                          f"from the environment")
     photos_ref = r.get("photos") or {}
     manifest_file = base / str(photos_ref.get("manifest") or f"{DEFAULT_OUT}/photos.json")
     manifest = read_json(manifest_file) if manifest_file.exists() else None

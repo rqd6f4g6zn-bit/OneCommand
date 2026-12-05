@@ -240,6 +240,7 @@ def test_skill_and_command_document_google_links():
     assert "GOOGLE_MAPS_API_KEY" in skill and "Jetzt anrufen" in skill
     assert "photos collect" in skill and "photos collect" in command
     assert "UNSPLASH_ACCESS_KEY" in skill and "photos consent" in skill
+    assert "business.manage" in skill and "Mit Google" in skill
 
 
 def fake_stock(provider):
@@ -322,3 +323,38 @@ def test_plan_lists_photos_and_open_consent(project, tmp_path):
     (copy / "page.tsx").write_text('<img src="/images/salon-innen.jpg" />')
     res = rd(copy, "check", "--spec", ".onecommand-spec.json", "--project-dir", str(copy))
     assert "without the operator's consent" in res.stdout, res.stdout
+
+
+def test_plan_connects_the_google_profile(project):
+    spec = json.loads((project / ".onecommand/blueprint-spec.json").read_text())
+    assert "google-profile" in spec["features"] and spec["module_features"]["google-profile"]
+    crits = [c for c in spec["acceptance_criteria"] if c["feature"] == "google-profile"]
+    assert len(crits) == 4 and all(c["source"].startswith("redesign:google-profile/") for c in crits)
+    ids = [c["id"] for c in spec["acceptance_criteria"]]
+    assert len(ids) == len(set(ids)), "the module's criteria continue the ids"
+    assert "maps.google.com/?cid=" in crits[0]["expected"][1]
+    g = spec["redesign"]["google_business_profile"]
+    assert g["profile_known"] and g["oauth_scope"].endswith("business.manage")
+    assert "Öffnungszeiten" in g["read_without_consent"] and g["after_owner_consent"]
+    assert any("Places API" in i for i in spec["integrations"]["connectable"])
+    assert "oauth-google-business-profile" in spec["production_dependencies"]
+    assert any("freigeben" in t for t in spec["to_verify"])
+    assert "## Anbindung Google-Profil" in (project / ".onecommand/redesign/brief.md").read_text()
+    res = py("acceptance-report.py", "validate", "--spec", str(project / ".onecommand/blueprint-spec.json"))
+    assert res.returncode == 0, res.stdout + res.stderr
+
+
+def test_check_keeps_the_google_module_and_finds_leaked_keys(project, tmp_path):
+    spec = json.loads((project / ".onecommand/blueprint-spec.json").read_text())
+    built = tmp_path / "gbp"
+    (built / ".onecommand").mkdir(parents=True)
+    (built / ".onecommand/redesign").symlink_to(project / ".onecommand/redesign")
+    spec["features"].remove("google-profile")
+    spec_path = write_json(built / ".onecommand-spec.json", spec)
+    res = rd(built, "check", "--spec", str(spec_path))
+    assert res.returncode == 1 and "'google-profile' is missing" in res.stdout
+    spec["features"].append("google-profile")
+    write_json(spec_path, spec)
+    (built / "google.ts").write_text('const secret = "GOCSPX-abcdefghijklmnopqrstuvwx1234";')
+    res = rd(built, "check", "--spec", str(spec_path), "--project-dir", str(built))
+    assert "OAuth client secret is in the code" in res.stdout, res.stdout

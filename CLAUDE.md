@@ -90,7 +90,9 @@ never stops for `/clear`. auto-clear SAVE is a silent checkpoint after every pha
   `redesign`): a Google share link / Maps profile is read as the old site (`profile`: Places API with
   `GOOGLE_MAPS_API_KEY`, else rendered once, else `--from-text`; without a website the profile is the only source,
   `redesign.header.call` = "Jetzt anrufen" tel: link); `photos` = the business's own photos (consent required) +
-  free stock photos (Unsplash/Pexels, license + credit) per page slot. An
+  free stock photos (Unsplash/Pexels, license + credit) per page slot; every plan adds the admin module
+  `google-profile` (read via Places API without approval, write hours/posts/review replies after the owner's
+  OAuth consent). An
   existing site → `facts.json` (every fact with its URL) + `research.json` (public business info only; the
   validator rejects private data, reviewer names, facts without source) → plan `website --context <industry>
   --with <industry> --with crm` with `spec.redesign` (facts, 301 redirects, findings). `check` fails without CRM,

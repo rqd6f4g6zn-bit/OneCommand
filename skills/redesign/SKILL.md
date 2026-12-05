@@ -144,6 +144,24 @@ conflicts, gaps, weaknesses, redirects) and the draft spec `.onecommand/blueprin
 Show the user the brief in two or three lines (business, industry, modules, facts found, gaps) and continue — the
 build does not wait for an answer.
 
+### Direct connection to the Google profile
+
+Every plan adds the admin module `google-profile` (feature, features, four criteria `redesign:google-profile/*`,
+`integrations`, `redesign.google_business_profile`, production dependencies `google-places` and
+`oauth-google-business-profile`):
+
+- **Without the owner's approval (read only):** the Places API with `GOOGLE_MAPS_API_KEY` on the server — opening
+  hours, rating average and count, photos, address, phone. Cached at most 30 days, Google named as source; no review
+  texts, no reviewer names. Without a key the site shows the admin's own data.
+- **After the owner's approval (OAuth, scope `business.manage`):** Verwaltung › Google-Profil → "Mit Google
+  verbinden". Then opening hours and special hours are edited in the admin and sent to Google (Business Information
+  API), posts/offers published, new reviews shown and answered, photos uploaded, figures shown. Every change is a
+  sync job (pending / sent / failed with reason), Google allows 10 edits per minute per profile.
+- The operator's own steps (Cloud project, Places API key restricted to the server, access request for the Business
+  Profile APIs — up to 14 days, quota 0 before — OAuth consent screen) are listed in the brief and in `to_verify`.
+  Tokens are stored encrypted; client id/secret and API key only from the environment — `check --project-dir` fails
+  on a key or client secret in the code.
+
 ## R4 — Build
 
 Run the normal build (`commands/onecommand.md`) with the plan's prompt. spec-analyzer starts from
