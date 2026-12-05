@@ -6,7 +6,7 @@ OneCommand is a Claude Code plugin that builds complete, production-ready softwa
 
 ```
 .claude-plugin/plugin.json   # Plugin manifest
-commands/                    # Slash commands (/onecommand, /oc-change, /onecommand-status, /oc-save, /oc-resume, /oc-doctor, /oc-update, /oc-skills, /emil, /unslop)
+commands/                    # Slash commands (/onecommand, /oc-change, /onecommand-status, /oc-save, /oc-resume, /oc-doctor, /oc-update, /oc-ship, /oc-skills, /emil, /unslop)
 skills/                      # Reusable skills invoked by agents and commands
 agents/                      # Specialized agents for each build phase
 orchestrator/                # parts of the orchestrator read only when needed (build targets, 3b steps)
@@ -27,6 +27,7 @@ docs/superpowers/            # Design specs and implementation plans
 - `/emil <task>` — Emil Kowalski's design-engineering skills (polish, animation, native feel, worst-case data)
 - `/unslop <screen>` — Damir Sokolovsky's unslop: AI-looking UI into a designed interface (audit, direction, nine passes)
 - `/oc-update` — Install the latest release now (`check`, `status`, `off`, `on`)
+- `/oc-ship` — Deploy (Vercel, Fly, Hetzner, Coolify), test the live URL, roll back on failure (`plan`, `check`, `rollback`, `status`)
 
 ## Workflow Overview
 
@@ -94,6 +95,17 @@ never stops for `/clear`. auto-clear SAVE is a silent checkpoint after every pha
   at the baseline, new/changed criteria pass, no undeclared destructive migration. `finish` bumps the version and
   writes CHANGELOG.md.
 - Exit codes: 0 passed · 1 failed · 2 usage error · 3 not applicable (no package.json).
+
+## Shipping
+
+`hooks/ship.py deploy|plan|check|rollback|status` (command `/oc-ship`, spec section `ship`): refuses a failed
+quality gate, remembers the live release, deploys (vercel CLI · flyctl · SSH + Docker Compose with
+`releases/<id>` + `current` symlink · Coolify API v1), then checks the live URL — TLS, http→https, security
+headers, Impressum/Datenschutz linked and filled, mixed content, `ship.pages`, `ship.health_path`, Playwright
+tests tagged `@live` (read-only, never mutate production) — and rolls back + re-checks on failure. Output:
+`<project>/.onecommand/ship/result.json` (`status` live · rolled_back · rollback_unverified · failed; `check` writes to `ship/check/`), report.md, history.jsonl.
+Exit codes: 0 live · 1 rolled back · 2 preflight (nothing deployed) · 4 failed and not restored (incl. a rollback whose re-check failed). Tokens only
+from the environment, redacted in every log. Never deploy unless the user asked for it.
 
 ## Domain Blueprints
 

@@ -73,7 +73,7 @@ check("plugin.json version", "version" in plugin_meta,
       "Repo missing .claude-plugin/plugin.json — git pull")
 
 # ── 3. Commands present in repo ───────────────────────────────────────────────
-required_cmds = ["onecommand.md", "oc-resume.md", "oc-save.md", "onecommand-status.md", "oc-doctor.md", "oc-update.md", "oc-change.md"]
+required_cmds = ["onecommand.md", "oc-resume.md", "oc-save.md", "onecommand-status.md", "oc-doctor.md", "oc-update.md", "oc-change.md", "oc-ship.md"]
 cmds_dir = repo / "commands"
 missing_cmds = [c for c in required_cmds if not (cmds_dir / c).exists()]
 check("All commands in repo", not missing_cmds,
@@ -85,7 +85,7 @@ gate_files = ["hooks/quality-gate.sh", "hooks/acceptance-report.py", "hooks/lear
               "hooks/skill-catalog.py", "hooks/update.py", "hooks/hooks.json", "hooks/checkpoint.py",
               "hooks/playwright-pin.py", "hooks/blueprint.py", "hooks/api-contract.py", "hooks/ui-tour.py",
               "hooks/ml-gate.py", "hooks/video.py", "hooks/dataset.py",
-              "hooks/call-sim.py"]
+              "hooks/call-sim.py", "hooks/ship.py"]
 missing_gate = [g for g in gate_files if not (repo / g).exists()]
 check("Build scripts (gate, ML gate, acceptance, contract, UI tour, video, learnings, skills, update, checkpoint)", not missing_gate,
       f"{len(gate_files)}/{len(gate_files)} present" if not missing_gate else "",
@@ -217,7 +217,7 @@ EOF
 |---|---|---|
 | 1 | Repo found (`$CLAUDE_PLUGIN_ROOT` → registry `installPath` → `~/OneCommand` → `~/.claude/plugins/onecommand`) | Plugin can't load if installPath is wrong |
 | 2 | `plugin.json` readable + has version | Claude Code reads metadata from here |
-| 3 | All 6 commands in `commands/` | `/onecommand`, `/oc-resume`, `/oc-save`, `/onecommand-status`, `/oc-doctor`, `/oc-update` available |
+| 3 | All 7 commands in `commands/` | `/onecommand`, `/oc-resume`, `/oc-save`, `/onecommand-status`, `/oc-doctor`, `/oc-update`, `/oc-ship` available |
 | 3c | Auto-update configuration and last check | Shows whether updates install automatically |
 | 3b | `hooks/` build scripts present (gate, acceptance, learnings, skill catalog, update + hooks.json) | Phase 4 verdict and acceptance matrix come from these |
 | 4 | `enabledPlugins[onecommand@local] === true` | Plugin must be enabled in settings.json |

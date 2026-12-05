@@ -253,7 +253,12 @@ make dev     # Start dev server
 
 ## Deploy
 
-### Vercel (Recommended)
+**One command, tested live:** `/oc-ship` deploys to Vercel, Fly.io, Hetzner or Coolify, checks the live URL
+(SSL, security headers, Impressum, Datenschutz, `@live` acceptance tests) and rolls back automatically when a
+check fails. `/oc-ship plan` lists what is still missing (tokens, server, domain).
+<If .onecommand/ship/result.json exists: state its status, URL and failed checks here instead of the manual steps.>
+
+### Vercel (manual)
 ```bash
 npx vercel --prod
 # Add env vars in Vercel dashboard after first deploy

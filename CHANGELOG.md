@@ -4,6 +4,18 @@ All notable changes to OneCommand. Versions follow `.claude-plugin/plugin.json`.
 
 ## [Unreleased]
 
+Going live is one command, and it is tested.
+
+### Added
+- **`/oc-ship`** (`hooks/ship.py`): deploys to Vercel, Fly.io, Hetzner (SSH + Docker Compose, releases with a
+  `current` symlink, `.env` stays on the server) or Coolify (API v1). Afterwards it checks the live URL: TLS
+  certificate and expiry, http→https redirect, security headers (HSTS, CSP, nosniff, frame protection,
+  Referrer-Policy), Impressum and Datenschutz linked from the home page and filled (§ 5 DDG), mixed content,
+  `ship.pages`, `ship.health_path`, and the Playwright tests tagged `@live`. A failing check rolls back to the
+  release that was live before and checks it again. `plan`, `check <url>`, `rollback`, `status`.
+- Spec section `ship` (spec-analyzer), `@live` tag for read-only acceptance tests (acceptance-tester),
+  `make ship` (automation-installer), ship status in the delivery report, `/oc-doctor` checks the command.
+
 Fewer tokens per build, same instructions. A website build loads about a third less instruction text
 (≈ 196k → 128k tokens, `bench/token-budget.py --compare 1bcd602`), and the orchestrator conversation that
 is read again on every turn shrinks by two thirds (≈ 25k → 9k tokens). No rule was shortened or dropped.
