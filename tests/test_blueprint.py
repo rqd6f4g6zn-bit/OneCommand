@@ -107,6 +107,15 @@ def test_tiers_are_cumulative(tmp_path):
     ("Bewerbermanagement für unsere Firma", "recruiting", "pro"),
     ("Lagerverwaltung für unser Lager", "warehouse", "pro"),
     ("Webseite für unser Restaurant", "website", "pro"),
+    ("Software für meinen Friseursalon", "beauty-salon", "pro"),
+    ("Verwaltung für unser Kosmetikstudio", "beauty-salon", "pro"),
+    ("Software für unser Fitnessstudio", "fitness-studio", "pro"),
+    ("Hotelsoftware für unsere Pension", "hotel", "pro"),
+    ("Verwaltung für meine Ferienwohnungen", "hotel", "pro"),
+    ("Vereinsverwaltung für unseren Sportverein", "club", "pro"),
+    ("Vereinssoftware auf höchstem Niveau", "club", "enterprise"),
+    ("Software für meinen Handwerk-Shop", "craft-shop", "pro"),
+    ("Software für unsere Möbelmanufaktur mit Konfigurator", "craft-shop", "pro"),
 ])
 def test_detect(prompt, blueprint, tier):
     r = bp("detect", "--prompt", prompt, "--json")
@@ -252,6 +261,10 @@ def test_website_carries_performance_budget_media_and_cms_login(tmp_path):
     ("Terminbuchung für meine Arztpraxis", "booking", [], ["medical-practice"]),
     ("Praxis-Software für Physiotherapie mit Telefon-KI", "medical-practice", ["phone-assistant"], []),
     ("Software für unser Notariat", "notary", [], []),
+    ("Terminbuchung für einen Friseursalon", "booking", [], ["beauty-salon"]),
+    ("Webseite für unser Hotel", "website", [], ["hotel"]),
+    ("Online-Shop für unsere Manufaktur", "shop", [], ["craft-shop"]),
+    ("Webseite für unseren Verein", "website", [], ["club"]),
 ])
 def test_detect_plans_product_and_industry(prompt, primary, with_, context):
     plan = json.loads(bp("detect", "--prompt", prompt, "--json").stdout)["plan"]

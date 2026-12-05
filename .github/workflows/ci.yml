@@ -60,7 +60,7 @@ jobs:
 
   e2e:
     name: End to end (gate on Prisma + SQLite + Playwright, audit, playwright pin)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: tests
     steps:
       - uses: actions/checkout@v4
