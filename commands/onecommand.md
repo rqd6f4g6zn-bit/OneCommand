@@ -442,7 +442,6 @@ find app/api -name "route.ts" 2>/dev/null | head -10 | xargs head -20 2>/dev/nul
 
 4. Generate `docker-compose.yml` if spec includes a database:
 ```yaml
-version: '3.8'
 services:
   app:
     build: .
@@ -452,25 +451,27 @@ services:
     depends_on:
       - db
     environment:
-      - DATABASE_URL=postgresql://postgres:postgres@db:5432/appdb
+      - DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/appdb
   db:
     image: postgres:16-alpine
     restart: always
     environment:
       POSTGRES_DB: appdb
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}   # development default; production sets its own in .env
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"                             # this machine only, never the network
 volumes:
   postgres_data:
 ```
 
-5. Generate `Dockerfile`:
+Add `POSTGRES_PASSWORD=` (empty, with a comment "set a long random value in production") to `.env.example`.
+
+5. Generate `Dockerfile` (Node and database images are the ones in `hooks/stack-versions.json`):
 ```dockerfile
-FROM node:20-alpine AS base
+FROM node:24-alpine AS base
 
 FROM base AS deps
 WORKDIR /app

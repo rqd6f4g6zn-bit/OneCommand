@@ -74,19 +74,20 @@ Use `oc-ui-ux` — and `ui-ux-pro-max` when the skill plan assigns it — to val
 
 ## Step 4: Initialize the project (if blank directory)
 
-For Next.js + Tailwind + shadcn/ui:
+For Next.js + Tailwind + shadcn/ui — versions come from `hooks/stack-versions.json`
+(`python3 "$OC_ROOT/hooks/stack-versions.py" show`); never `@latest`, so two builds of one prompt start equal:
 ```bash
-npx create-next-app@latest . --typescript --tailwind --eslint --app --src-dir=no --import-alias="@/*" --no-git
+npx create-next-app@16 . --typescript --tailwind --eslint --app --src-dir=no --import-alias="@/*" --no-git
 ```
 
 Initialize shadcn/ui:
 ```bash
-npx shadcn-ui@latest init --defaults
+npx shadcn@4 init --defaults
 ```
 
 Add commonly needed shadcn components:
 ```bash
-npx shadcn-ui@latest add button input card label form table badge avatar dropdown-menu dialog sheet toast skeleton separator
+npx shadcn@4 add button input card label form table badge avatar dropdown-menu dialog sheet sonner skeleton separator
 ```
 
 ## Step 5: Generate all pages
