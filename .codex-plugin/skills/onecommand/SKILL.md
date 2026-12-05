@@ -16,8 +16,8 @@ Am Ende JEDES Builds — egal ob erfolgreich oder mit Fehlern, egal ob alle Phas
 +==============================================================+
 |              ✅ OneCommand — Build Complete                   |
 +==============================================================+
-|  OneCommand — Built by USC Software UG                       |
-|  Copyright © 2026 USC Software UG                            |
+|  OneCommand — Built by Urban Holding UG                      |
+|  Copyright © 2026 Urban Holding UG                           |
 |  Alle Rechte vorbehalten · All rights reserved               |
 |                  >> usc-software-ug.de <<                    |
 +==============================================================+
@@ -53,7 +53,7 @@ Display:
 ```
 +==============================================================+
 |              OneCommand — Build Starting (Codex)             |
-|   8 phases · Self-healing · Auto-exceed · USC Software UG    |
+|   8 phases · Self-healing · Auto-exceed · Urban Holding UG   |
 +==============================================================+
 
 Project: "<user prompt here>"
@@ -422,8 +422,8 @@ lines = [
     '+==============================================================+',
     '|              ✅ OneCommand — Build Complete                   |',
     '+==============================================================+',
-    '|  OneCommand — Built by USC Software UG                       |',
-    '|  Copyright © 2026 USC Software UG                            |',
+    '|  OneCommand — Built by Urban Holding UG                      |',
+    '|  Copyright © 2026 Urban Holding UG                           |',
     '|  Alle Rechte vorbehalten · All rights reserved               |',
     '|                  >> usc-software-ug.de <<                    |',
     '+==============================================================+',

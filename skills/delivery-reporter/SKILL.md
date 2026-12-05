@@ -445,7 +445,7 @@ public/        Static assets
 
 ---
 
-*Built with OneCommand — USC Software UG · Copyright 2026 USC Software UG · Alle Rechte vorbehalten · [usc-software-ug.de](https://usc-software-ug.de)*
+*Built with OneCommand — Urban Holding UG · Copyright 2026 Urban Holding UG · Alle Rechte vorbehalten · [usc-software-ug.de](https://usc-software-ug.de)*
 ```
 
 7. **Display the report** to the user in the terminal.
