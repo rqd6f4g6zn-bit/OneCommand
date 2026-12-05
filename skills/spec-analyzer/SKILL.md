@@ -307,35 +307,9 @@ Recognize game projects when the user says things like:
 - "baue ein Spiel", "erstelle ein 3D-Spiel", "mach ein Spiel"
 - Any mention of game genres: platformer, fps, rpg, puzzle, racing, adventure, strategy, casual
 
-When a game project is detected, set `"app_type": "game"` and populate the game-specific fields below. Set `"build_targets": ["game"]` to route orchestration to `game-agent` instead of the standard frontend + backend agents.
+When a game project is detected, set `"app_type": "game"` and populate the game-specific fields (guide below). Set `"build_targets": ["game"]` to route orchestration to `game-agent` instead of the standard frontend + backend agents.
 
-### Game spec fields
-
-```json
-{
-  "app_type": "game",
-  "project_name": "MyGame",
-  "game_type": "3d",
-  "genre": "adventure",
-  "platform": "desktop",
-  "game_engine": "",
-  "levels": ["main_menu", "level_1", "level_2", "game_over"],
-  "characters": ["player", "enemy_basic", "npc_merchant"],
-  "game_features": ["save_system", "leaderboard", "achievements", "multiplayer"],
-  "build_targets": ["game"]
-}
-```
-
-### Field definitions
-
-- `game_type`: `"2d"` or `"3d"`. Infer from the prompt; default to `"2d"` when ambiguous.
-- `genre`: one of `platformer` | `fps` | `rpg` | `puzzle` | `racing` | `adventure` | `strategy` | `casual`. Infer from the prompt.
-- `platform`: `desktop` | `web` | `mobile` | `all`. Default to `desktop` unless the user specifies otherwise.
-- `game_engine`: leave empty — this is filled in by the `game-engine-selector` skill at build time.
-- `levels`: derive from the prompt (e.g. "three levels" → `["main_menu","level_1","level_2","level_3","game_over"]`). Always include `main_menu` and `game_over`.
-- `characters`: derive from the prompt. Always include `player`. Add enemies, NPCs, or bosses as mentioned.
-- `game_features`: pick from `save_system`, `leaderboard`, `achievements`, `multiplayer`, `inventory`, `shop`, `dialogue`, `cutscenes`, `controller_support`, `day_night_cycle`. Infer from context.
-- `build_targets`: always `["game"]` for game projects.
+Load the game spec fields and fill them: `python3 "$OC_ROOT/hooks/skill-catalog.py" --project-dir "$PROJECT_DIR" read spec-analyzer/game --phase 1` (without the catalog, e.g. in Codex: `guides/game/GUIDE.md` next to this file).
 
 ---
 
@@ -348,33 +322,9 @@ Recognize OS / operating-system projects when the user says things like:
 - "baue ein Betriebssystem", "eigenes OS", "custom OS", "eigene Linux-Distribution"
 - Any phrase combining "build"/"create"/"custom"/"minimal" with "OS", "operating system", "distro", "server image", "container image"
 
-When an OS project is detected, set `"app_type": "os"` and populate the OS-specific fields below. Set `"build_targets": ["os"]` to route orchestration to `os-agent`.
+When an OS project is detected, set `"app_type": "os"` and populate the OS-specific fields (guide below). Set `"build_targets": ["os"]` to route orchestration to `os-agent`.
 
-### OS spec fields
-
-```json
-{
-  "app_type": "os",
-  "project_name": "MyServer",
-  "os_type": "server",
-  "os_base": "alpine",
-  "os_hostname": "myserver",
-  "os_features": ["nginx", "postgresql", "ssh", "docker", "monitoring"],
-  "os_packages": [],
-  "os_services": ["nginx", "postgresql", "sshd"],
-  "build_targets": ["os"]
-}
-```
-
-### Field definitions
-
-- `os_type`: `server` | `embedded` | `desktop` | `container`. Infer from context; default to `server`.
-- `os_base`: `alpine` | `buildroot` | `debian` | `arch`. Default to `alpine` for server/container, `buildroot` for embedded, `debian` for desktop.
-- `os_hostname`: derive from `project_name` (lowercase, hyphens). Default to `"myserver"`.
-- `os_features`: pick from common stacks — `nginx`, `apache`, `postgresql`, `mysql`, `redis`, `ssh`, `docker`, `monitoring`, `firewall`, `vpn`, `dns`, `mail`. Infer from the prompt.
-- `os_packages`: leave empty unless the user explicitly lists extra packages not covered by `os_features`.
-- `os_services`: derive from `os_features` — services that should be enabled at boot (e.g. `nginx` → `nginx`, `postgresql` → `postgresql`, `ssh` → `sshd`).
-- `build_targets`: always `["os"]` for OS projects.
+Load the OS spec fields and fill them: `python3 "$OC_ROOT/hooks/skill-catalog.py" --project-dir "$PROJECT_DIR" read spec-analyzer/os --phase 1` (without the catalog, e.g. in Codex: `guides/os/GUIDE.md` next to this file).
 
 ---
 

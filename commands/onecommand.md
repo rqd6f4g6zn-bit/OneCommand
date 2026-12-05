@@ -169,7 +169,7 @@ Context stays small because heavy work happens in subagents, not in this convers
 
 - **Every phase's work runs in a subagent** (Agent tool). A subagent starts with a fresh context, does the work, and returns only a short summary. Generated code never flows through the orchestrator's context.
 - Named agents (`frontend-agent`, `backend-agent`, `test-agent`, …) are dispatched directly. Plugin agents are namespaced: use `subagent_type: "onecommand:test-agent"` (fall back to the short name only if the namespaced one is rejected). Skill-only phases are dispatched to a `general-purpose` subagent with this prompt template:
-  > `You are a OneCommand phase runner. OC_ROOT=<path>. PROJECT_DIR=<path>. Read $OC_ROOT/skills/<skill>/SKILL.md and execute it completely inside PROJECT_DIR. Read .onecommand-spec.json for requirements. Do not ask questions — decide and document. Return at most 5 lines, ending with: PHASE_RESULT {"phase": N, "status": "ok|warn|fail", "summary": "<one line>"}`
+  > `You are a OneCommand phase runner. OC_ROOT=<path>. PROJECT_DIR=<path>. Load your skill with `python3 "$OC_ROOT/hooks/skill-catalog.py" --project-dir "$PROJECT_DIR" read <skill> --phase N` (prints the SKILL.md and records the read — do not also open the file) and execute it completely inside PROJECT_DIR. Load every skill and guide once; later mentions of a loaded skill mean apply it. Read .onecommand-spec.json for requirements. Do not ask questions — decide and document. Return at most 5 lines, ending with: PHASE_RESULT {"phase": N, "status": "ok|warn|fail", "summary": "<one line>"}`
 - Always pass `OC_ROOT` and `PROJECT_DIR` in every subagent prompt — subagents do not inherit them.
 - **Always pass the phase's skills — and check they were loaded.** Before dispatching phase N, run `python3 "$OC_ROOT/hooks/skill-catalog.py" --project-dir "$PROJECT_DIR" for-phase N` and paste its output into every subagent prompt of that phase, with: "Load each listed skill with the command shown and apply it to your task." After the phase's agents return, run `python3 "$OC_ROOT/hooks/skill-catalog.py" --project-dir "$PROJECT_DIR" check-read N`. Exit 1 lists the skills nobody loaded: re-dispatch the agent that owns that part with only those skills and "load and apply them to the existing code", then re-check. Do not start phase N+1 while `check-read N` fails. The full library (every bundled and installed skill, searchable) is `skill-catalog.py library [--search <topic>]` — `/oc-skills` for the user. (A real build ignored the design skill entirely — the instruction to read it was in the prompt, but nothing checked it.)
 - Independent subagents of one phase are dispatched **in the same message** so they run in parallel.
@@ -210,11 +210,14 @@ code on that stack via `stack-detector`. Headless runs (`claude -p`, the benchma
 Pass the choice to spec-analyzer as `PLATFORM=<custom|wordpress>`; it records it in `spec.blueprint.platform`.
 Never ask when the prompt already says it ("WordPress", "Next.js", "eigener Code", "React" …).
 
-Then invoke the `spec-analyzer` skill with: $ARGUMENTS (pass `OC_ROOT` so it can run the validator).
-The spec MUST contain `acceptance_criteria` — the definition of done that Phase 4 verifies with real browser tests.
-For known system types (CRM, shop, booking, helpdesk, project management, invoicing) spec-analyzer starts from a **domain blueprint** (`domain-blueprints` skill): a short prompt gets the complete professional feature set of its tier (mvp / pro / enterprise — "höchstes Niveau" selects enterprise).
+**Spec runner.** The spec work runs in one subagent, so the long spec-analyzer, blueprint and stack
+instructions never enter this conversation. Dispatch a `general-purpose` subagent with `model: "opus"`
+(spec analysis is Opus work, see the model strategy) and this task:
+> `You are the OneCommand spec runner. OC_ROOT=<path>. PROJECT_DIR=<path>. PLATFORM=<custom|wordpress|unset>. Project prompt: """<$ARGUMENTS>""". Load each of these once with python3 "$OC_ROOT/hooks/skill-catalog.py" --project-dir "$PROJECT_DIR" read <skill> --phase 1 and apply it: spec-analyzer, domain-blueprints, stack-detector. Write .onecommand-spec.json, confirm the stack, then run the spec gates — python3 "$OC_ROOT/hooks/acceptance-report.py" validate --spec .onecommand-spec.json, and the same with blueprint.py check, api-contract.py validate and ui-tour.py validate — and fix the spec until each exits 0 (max 3 rounds each). Do not ask questions — decide and document; a conflict between existing code and the spec goes into your summary undecided. Return at most 6 lines: project_name, app_type, build targets, blueprint tier + module count, criteria (must), stack + deploy target, open conflicts, ending with: PHASE_RESULT {"phase": 1, "status": "ok|warn|fail", "summary": "<one line>"}`
 
-Then invoke the `stack-detector` skill.
+The spec MUST contain `acceptance_criteria` — the definition of done that Phase 4 verifies with real browser tests.
+For known system types (CRM, shop, booking, helpdesk, project management, invoicing, websites …) spec-analyzer starts from a **domain blueprint** (`domain-blueprints` skill): a short prompt gets the complete professional feature set of its tier (mvp / pro / enterprise — "höchstes Niveau" selects enterprise).
+An open stack conflict in the runner's summary → ask the user once which wins, then re-dispatch the runner with the answer.
 
 **Skill plan — every available skill is considered.** OneCommand's bundled skills are mapped to phases automatically; skills the user has installed elsewhere (personal `~/.claude/skills`, project `.claude/skills`, other enabled plugins such as superpowers or marketing-skills) must each get an explicit decision:
 ```bash
@@ -233,11 +236,12 @@ python3 "$OC_ROOT/hooks/skill-catalog.py" check
 ```
 Do not continue until the check passes. The plan is in `.onecommand/skill-plan.md`.
 
-Gate the spec — the build does not start with untestable requirements:
+Gate the spec — the build does not start with untestable requirements. The runner already fixed the spec
+against these gates; the verdict still comes from the scripts, so run them here too:
 ```bash
 python3 "$OC_ROOT/hooks/acceptance-report.py" validate --spec .onecommand-spec.json
 ```
-Exit 1 → fix the reported criteria in `.onecommand-spec.json` and validate again (max 3 rounds). Do not continue to Phase 2 with an invalid spec.
+Exit 1 → re-dispatch the spec runner with the failing output ("fix .onecommand-spec.json until this gate passes") and validate again (max 3 rounds). Do not continue to Phase 2 with an invalid spec. The same applies to the three gates below.
 
 The spec must cover its `blueprint` (no module or criterion silently dropped) — or, when no blueprint matched,
 carry a complete `domain_brief` (roles, processes, legal rules, deadlines, integrations, glossary, design):
@@ -252,7 +256,7 @@ parallel and may only meet through the contract; the UI tour in Phase 4 logs in 
 python3 "$OC_ROOT/hooks/api-contract.py" validate --spec .onecommand-spec.json
 python3 "$OC_ROOT/hooks/ui-tour.py" validate --spec .onecommand-spec.json
 ```
-Exit 1 → complete `api_contract`, `metrics`, `pages` and `demo` in the spec (see spec-analyzer) and validate again.
+Exit 1 → the spec runner completes `api_contract`, `metrics`, `pages` and `demo` (see spec-analyzer); validate again.
 
 Verify `.onecommand-spec.json` was created:
 ```bash
@@ -296,41 +300,23 @@ print('game:', 'game' in targets or app_type == 'game')
 print('os:', 'os' in targets or app_type == 'os')
 print('ml:', 'ml' in targets or app_type == 'ml')
 print('videos:', bool((s.get('media') or {}).get('videos')))
+print('voice:', bool(s.get('voice')))
 "
 ```
 
-### If `game` in build_targets OR app_type == "game":
+### Other build targets (game, ml, os, mobile, voice, videos)
 
-**Game Agent** (`game-agent`) — handles the entire build:
-- Invokes `game-engine-selector` → chooses Godot 4, Three.js, or Phaser 3
-- Generates complete game project: all scenes, scripts, worlds, characters
-- Generates all assets in parallel (`asset-generator`)
-- 3D worlds are fully editable in the Godot Editor (built-in world designer)
-- Exports for: Windows, macOS, Linux, Web, iOS, Android
+A plain website or web app needs none of this. For every other target the detection printed as true, read
+its section in `$OC_ROOT/orchestrator/build-targets.md` before dispatching, and follow it:
 
-Skip frontend-agent, backend-agent for pure game projects.
-
-### If `ml` in build_targets OR app_type == "ml":
-
-**ML Agent** (`onecommand:ml-agent`) — builds the AI/ML training project from `spec.ml` (`ml-builder` skill):
-data pipeline with a committed sample, baseline, training with smoke + full configs, evaluation,
-`MODEL_CARD.md`, FastAPI inference service, Dockerfile. It verifies with `quality-gate.sh`, which hands
-ML specs to `hooks/ml-gate.py`: install → lint → tests → smoke training → metric ≥ `ml.metric.smoke_min`
-→ model card → `POST /predict`.
-
-Skip frontend-agent and backend-agent unless `web` is also in build_targets (a dashboard or app around
-the model — then they build it against the inference API after the ML agent, with the API in `api_contract`).
-Phase 4 runs the same gate; the acceptance and tour stages apply only to the web part.
-
-### If `os` in build_targets OR app_type == "os":
-
-**OS Agent** (`os-agent`) — handles the entire build:
-- Generates complete custom Linux OS (Alpine server, Buildroot embedded, Debian desktop)
-- All config files, build scripts, hardened SSH, firewall, services
-- Docker test environment + QEMU boot test
-- ISO creation workflow
-
-Skip frontend-agent, backend-agent for pure OS projects.
+| Detected | Dispatch (details in build-targets.md) |
+|---|---|
+| `game` | only `game-agent` (`game-engine-selector` → Godot 4 / Three.js / Phaser 3, `asset-generator`) |
+| `ml` | `onecommand:ml-agent` with `ml-builder`; the gate hands ML specs to `hooks/ml-gate.py` |
+| `os` | only `os-agent` (custom Linux, QEMU boot test, ISO) |
+| `mobile` | also `mobile-agent`, in parallel with the web agents |
+| spec `voice` | the backend agent follows `voice-agent`; `hooks/call-sim.py validate` must pass before Phase 4 (rejects TwiML `<Say>` and robotic speech engines) |
+| `videos` | also a phase runner with `video-producer`, in the same message |
 
 ### If `web` in build_targets (default — web apps, SaaS, etc.):
 
@@ -354,37 +340,7 @@ it builds the block theme, the site plugin, the blocks and `seed.php`; WordPress
 - Generates all API routes, DB schema, auth, seed data
 - Delegates code generation to Codex via `codex:codex-cli-runtime`, splitting work as the `collab-protocol` skill defines (handoff files, merge, claude-only fallback when Codex is unavailable)
 
-**If `mobile` in build_targets — also dispatch in parallel:**
-
-**Mobile Agent** (`mobile-agent`):
-- Creates complete Flutter or Expo app (iOS + Android, per spec)
-- All screens from spec, GoRouter/expo-router navigation, Riverpod/Zustand state
-- Retrofit/TanStack Query API layer, push notifications, app icons, splash
-- Fastlane / EAS Build for automated App Store + Google Play release
-- Uses Flutter at `~/.tooling/flutter/bin/flutter` (when Flutter stack)
-- **Consults `21st-components` skill in REFERENCE mode** — uses 21st.dev as
-  visual blueprint (information hierarchy, microinteractions) for onboarding,
-  pricing, dashboard screens; reimplements in Tamagui/Flutter (not auto-installed
-  since 21st.dev components are web-React)
-
-**If the spec has a `voice` section (phone assistant):** the backend agent follows the `voice-agent` skill
-(telephony webhooks, media-stream gateway, dialogue engine, `POST /api/voice/simulate`, actions, handover) and
-writes `voice/scenarios/*.json` — one test call per intent plus the handover, every turn checking content;
-`hooks/call-sim.py validate` must pass before Phase 4 (it also rejects TwiML `<Say>` and robotic speech engines).
-Every spoken sentence uses the one configured neural voice, and `POST /api/voice/tts` serves it. The admin area
-gets the setup wizard "Rufnummer verbinden" (voice-agent §2a). It covers call forwarding of the existing number,
-a new number or SIP, credentials in the UI, a connection test, automatic webhook setup and a test call, and
-`GET /api/voice/setup/status` reports the result. Small talk gets
-its own intent, and so do complaints. The dialogue keeps the conversation state, so follow-up questions work.
-With module `brand-voice`, the build writes the recording kit (`voice/recording/script.md`, `GUIDE.md`). The gate
-plays every call plus four built-in probes (small talk, complaint, follow-up, caller identity) in its `tour` stage. With voice credentials, it
-also saves voice samples to `.onecommand/calls/audio/` for listening.
-
-**If `videos` is true (spec.media.videos — premium websites):** also dispatch a phase runner with the
-`video-producer` skill in the same message. It cuts the user's footage from `media.raw_dir` (or builds
-Ken-Burns shots from images, or a Remotion motion-graphics video when there is no footage), renders
-`public/videos/*.mp4|webm|jpg` with `hooks/video.py render` and must pass `hooks/video.py check`. The
-frontend agent embeds them as the skill describes (poster, muted loop, reduced-motion fallback, captions).
+**Mobile, voice and videos:** see the table above — their agents join this same message.
 
 Dispatch all agents of this phase in ONE message so they run in parallel. Wait for ALL of them to complete before proceeding.
 
@@ -419,83 +375,11 @@ Every integration also implements the `ONECOMMAND_E2E=1` test mode (e-mail → l
 
 ### 3b: Integration (`general-purpose` subagent)
 
-Dispatch a subagent with `OC_ROOT`, `PROJECT_DIR` and the following steps as its task. It returns a `PHASE_RESULT` line listing how many mismatches it fixed.
-
-1. Read the frontend API client:
-```bash
-cat lib/api.ts 2>/dev/null | head -60
-```
-
-2. Read the backend routes:
-```bash
-find app/api -name "route.ts" 2>/dev/null | head -10 | xargs head -20 2>/dev/null
-```
-
-3. Verify all API calls in `lib/api.ts` match actual routes in `app/api/`. Fix any mismatches:
-   - Wrong HTTP method → correct it
-   - Wrong URL path → correct it
-   - Missing route → create it
-   - Wrong request/response shape → align them
-
-4. Generate `docker-compose.yml` if spec includes a database:
-```yaml
-version: '3.8'
-services:
-  app:
-    build: .
-    ports:
-      - "3000:3000"
-    env_file: .env.local
-    depends_on:
-      - db
-    environment:
-      - DATABASE_URL=postgresql://postgres:postgres@db:5432/appdb
-  db:
-    image: postgres:16-alpine
-    restart: always
-    environment:
-      POSTGRES_DB: appdb
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    ports:
-      - "5432:5432"
-volumes:
-  postgres_data:
-```
-
-5. Generate `Dockerfile`:
-```dockerfile
-FROM node:20-alpine AS base
-
-FROM base AS deps
-WORKDIR /app
-COPY package.json package-lock.json* ./
-RUN npm ci
-
-FROM base AS builder
-WORKDIR /app
-COPY --from=deps /app/node_modules ./node_modules
-COPY . .
-RUN npm run build
-
-FROM base AS runner
-WORKDIR /app
-ENV NODE_ENV production
-RUN addgroup --system --gid 1001 nodejs
-RUN adduser --system --uid 1001 nextjs
-COPY --from=builder /app/public ./public
-COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
-COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
-USER nextjs
-EXPOSE 3000
-ENV PORT 3000
-ENV HOSTNAME "0.0.0.0"
-CMD ["node", "server.js"]
-```
-
-Add `output: 'standalone'` to `next.config.js` if not present.
+Dispatch a subagent with `OC_ROOT`, `PROJECT_DIR` and this task: "Read `$OC_ROOT/orchestrator/integration.md`
+and do every step in it." It checks every call in `lib/api.ts` against the routes in `app/api/` and fixes
+mismatches (method, path, missing route, request/response shape), and writes `docker-compose.yml` (when the spec
+has a database), the `Dockerfile` and `output: 'standalone'`. It returns a `PHASE_RESULT` line listing how many
+mismatches it fixed.
 
 ### 3c: Marketing (dispatch in parallel)
 
@@ -618,7 +502,7 @@ Report (1 line): "🧠 Brain updated: [N] builds in memory, [N] patterns learned
 ## Phase 8: DELIVERY
 > "📦 **Phase 8/8 — Preparing delivery...**"
 
-Invoke the `delivery-reporter` skill. Its status badges come from `.onecommand/gate/result.json` and the acceptance matrix from `.onecommand/gate/acceptance.md` — a build whose gate failed is reported as NOT VERIFIED, never as complete.
+Dispatch a phase runner for the `delivery-reporter` skill (phase 8, with the `for-phase 8` list). Its status badges come from `.onecommand/gate/result.json` and the acceptance matrix from `.onecommand/gate/acceptance.md` — a build whose gate failed is reported as NOT VERIFIED, never as complete.
 
 Close the build record:
 ```bash

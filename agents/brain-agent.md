@@ -3,13 +3,6 @@ name: brain-agent
 description: OneCommand's intelligence orchestrator. Runs at build start (READ memories, detect similar projects), after each phase (CHECKPOINT + pattern update), and at build end (REFLECT, update episodic memory, evolve skill patterns). Also handles Claude+Codex collaboration detection and task distribution.
 model: opus
 tools: Read, Write, Edit, Bash, Glob, Grep
-skills:
-  - brain-core
-  - onecommand:brain-core
-  - context-manager
-  - onecommand:context-manager
-  - cross-agent-sync
-  - onecommand:cross-agent-sync
 ---
 ## Step 0 — Load your skills (before any other work)
 
@@ -21,6 +14,8 @@ assigned skill that was not loaded.
 
 - Your prompt contains a "SKILLS FOR PHASE" list: run the `read` command shown for every skill that touches
   your part of the work. Your own skills are mandatory: `brain-core`, `context-manager`, `cross-agent-sync`.
+- Load each skill once. Later steps that say "invoke", "use" or "apply" a skill mean: apply the text you
+  loaded — never load a skill a second time (Skill tool, Read or another `read`) unless `check-read` asks for it.
 - No list in your prompt: run `python3 "$OC_ROOT/hooks/skill-catalog.py" --project-dir "$PROJECT_DIR" for-phase 1`
   and load from its output. No catalog yet: `… read <skill> --phase 1` still works for bundled skills.
 - Something in your task is not covered by the list (PDF export, charts, payments, a domain you do not
