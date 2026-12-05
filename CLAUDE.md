@@ -56,6 +56,10 @@ never stops for `/clear`. auto-clear SAVE is a silent checkpoint after every pha
   Its design audit (`DESIGN_JS`: shipped fonts, code values, WCAG contrast, table lines, sidebar) adds
   measured findings that stay open until a re-run no longer finds them. It also reports every request to a
   third-party host (GDPR; allow-list `spec.allowed_third_parties`) and skips CMS back offices (/wp-admin).
+- `hooks/design-review.py prepare|check|status`: independent design review after the tour (Phase 4b and after 6b).
+  `prepare` writes a packet (brief, screenshots, 10-item rubric); a fresh subagent that sees nothing else writes
+  scores with evidence; `check` computes the verdict (bar 70/100, no item at 0–1, review bound to the current
+  screenshots). `checkpoint.py verdict` requires it once prepared.
 - `hooks/wp-gate.py`: quality-gate.sh hands specs with a `wordpress` section to it — PHP lint, WordPress security
   rules (escaping, nonces, prepared SQL, ABSPATH guard, no remote fonts/CDNs, plugin budget), the real site on PHP's
   built-in server + SQLite (core via git, cached in ~/.onecommand/cache/wordpress), acceptance tests, UI tour.

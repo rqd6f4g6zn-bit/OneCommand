@@ -539,6 +539,28 @@ python3 "$OC_ROOT/hooks/ui-tour.py" review-status --project-dir "$PROJECT_DIR"
 ```
 A gate that passed with an incomplete screenshot review is not done.
 
+### 4b: Independent design review (web builds with tour screenshots)
+
+The test-agent reviewed its own screenshots; whoever built or fixed a page sees what it meant to build. A second
+reviewer with a fresh context judges only what a customer sees:
+```bash
+python3 "$OC_ROOT/hooks/design-review.py" --project-dir "$PROJECT_DIR" prepare
+```
+Exit 0 → dispatch a **fresh `general-purpose` subagent** (foreground, model `opus`) with exactly this task and
+nothing else — no spec, no summary of the build, no hint what to look for:
+> `Read <PROJECT_DIR>/.onecommand/design-review/packet.md and follow it exactly. Return one line: REVIEW_WRITTEN.`
+
+Then let the script compute the verdict (the reviewer writes scores, never a verdict):
+```bash
+python3 "$OC_ROOT/hooks/design-review.py" --project-dir "$PROJECT_DIR" check
+```
+- "review incomplete" → send the same reviewer task again with the listed points appended.
+- NOT PASSED → dispatch `frontend-agent` with the findings from `.onecommand/design-review/review.md` ("fix these
+  in the shared components and tokens first, then the pages"), re-run `quality-gate.sh --stage tour`, then
+  `prepare` → fresh reviewer → `check` again. At most 2 rounds; still below the bar → the build is NOT VERIFIED and
+  the findings go into the delivery report.
+- `prepare` exits 1 (no screenshots: game, OS, ML, API-only) → skip this step.
+
 When test-agent completes:
 - The fixes it made are already recorded by the self-healer (`hooks/learnings.py record`).
 - Checkpoint — it records the phase as failed by itself when the gate is red or the review is open:
@@ -593,6 +615,9 @@ Dispatch all four as subagents in ONE message (parallel):
 ### 6b: Final regression gate
 
 Phase 6 changed code after Phase 4 verified it. Re-verify before delivery: dispatch `test-agent` with `OC_ROOT`, `PROJECT_DIR` and `MODE=regression`. It runs `quality-gate.sh --stage all` (static → e2e → tour), reviews the fresh screenshots (`review.md` until `ui-tour.py review-status` passes) and heals any regression the quality pass introduced. The delivery report reads this final `result.json` and shows the tour screenshots.
+
+Phase 6 changed the UI (dark mode, polish), so the screenshots are new: repeat step **4b** (prepare → fresh
+reviewer → check) on them. An old review does not count — `check` rejects it.
 
 **Checkpoint Phase 6 (mandatory — one command):**
 ```bash

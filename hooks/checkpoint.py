@@ -340,6 +340,17 @@ def verdict_of(project: Path) -> tuple[bool, list[str]]:
         open_items = text.count("- [ ] ")
         if open_items:
             reasons.append(f"screenshot review open: {open_items} screenshot(s) not reviewed")
+    # Independent design review: required once it was prepared (web builds with tour screenshots).
+    review_dir = project / ".onecommand" / "design-review"
+    if (review_dir / "packet.json").exists():
+        try:
+            design = json.loads((review_dir / "verdict.json").read_text())
+        except (OSError, ValueError):
+            design = None
+        if design is None:
+            reasons.append("independent design review not done")
+        elif not design.get("passed"):
+            reasons.append(f"design review not passed ({design.get('score')}/100)")
     return not reasons, reasons
 
 

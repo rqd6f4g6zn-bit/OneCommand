@@ -179,3 +179,18 @@ def test_gate_phases_take_their_status_from_the_gate_and_the_banner_is_honest(tm
     assert banner.returncode == 0 and "Build Complete · verified" in banner.stdout and "NOT VERIFIED" not in banner.stdout
     assert cp(home, project, "phase", "6", "--summary", "regression green").returncode == 0
     assert wm(home)["phase_status"]["6"] == "ok"
+
+
+def test_a_prepared_design_review_must_pass_for_a_verified_build(tmp_path, home):
+    project = make_project(tmp_path)
+    cp(home, project, "start")
+    write_json(project / ".onecommand" / "gate" / "result.json", {"passed": True, "stage": "all"})
+    assert cp(home, project, "verdict").returncode == 0  # nothing prepared (e.g. an API-only build)
+    review = project / ".onecommand" / "design-review"
+    write_json(review / "packet.json", {"fingerprint": "x"})
+    assert "independent design review not done" in cp(home, project, "verdict").stdout
+    write_json(review / "verdict.json", {"passed": False, "score": 55})
+    out = cp(home, project, "verdict")
+    assert out.returncode == 1 and "design review not passed (55/100)" in out.stdout
+    write_json(review / "verdict.json", {"passed": True, "score": 82})
+    assert cp(home, project, "verdict").returncode == 0
