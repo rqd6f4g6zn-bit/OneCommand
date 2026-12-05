@@ -194,3 +194,55 @@ def test_a_prepared_design_review_must_pass_for_a_verified_build(tmp_path, home)
     assert out.returncode == 1 and "design review not passed (55/100)" in out.stdout
     write_json(review / "verdict.json", {"passed": True, "score": 82})
     assert cp(home, project, "verdict").returncode == 0
+
+
+def test_verified_needs_every_gate_stage_not_just_the_last_run(tmp_path, home):
+    project = make_project(tmp_path)
+    cp(home, project, "start")
+    gate = project / ".onecommand" / "gate"
+    write_json(gate / "result.json", {"passed": True, "stage": "tour"})  # e.g. a tour re-run after a UI fix
+    out = cp(home, project, "verdict")
+    assert out.returncode == 1 and "only the gate stage 'tour' ran" in out.stdout
+    write_json(gate / "stages.json", {"static": {"passed": True}, "tour": {"passed": True}})
+    out = cp(home, project, "verdict")
+    assert out.returncode == 1 and "e2e (never ran)" in " ".join(out.stdout.split())
+    write_json(gate / "stages.json", {"static": {"passed": True}, "e2e": {"passed": False}, "tour": {"passed": True}})
+    assert "e2e (failed)" in " ".join(cp(home, project, "verdict").stdout.split())
+    write_json(gate / "stages.json", {s: {"passed": True} for s in ("static", "e2e", "tour")})
+    assert cp(home, project, "verdict").returncode == 0
+    write_json(gate / "result.json", {"passed": True, "stage": "ml"})
+    (gate / "stages.json").unlink()
+    assert cp(home, project, "verdict").returncode == 0  # the ML gate is one whole run
+
+
+def test_screenshots_require_a_review_of_exactly_these_screenshots(tmp_path, home):
+    project = make_project(tmp_path)
+    cp(home, project, "start")
+    write_json(project / ".onecommand" / "gate" / "result.json", {"passed": True, "stage": "all"})
+    shot = project / ".onecommand" / "tour" / "001-anon-desktop-root.png"
+    shot.parent.mkdir(parents=True)
+    shot.write_bytes(b"\x89PNG-1")
+    assert "independent design review not done" in cp(home, project, "verdict").stdout  # never prepared
+    from conftest import py
+    py("design-review.py", "--project-dir", str(project), "prepare")
+    packet = json.loads((project / ".onecommand" / "design-review" / "packet.json").read_text())
+    write_json(project / ".onecommand" / "design-review" / "verdict.json",
+               {"passed": True, "score": 80, "fingerprint": packet["fingerprint"]})
+    assert cp(home, project, "verdict").returncode == 0
+    shot.write_bytes(b"\x89PNG-2")  # the tour ran again
+    out = cp(home, project, "verdict")
+    assert out.returncode == 1 and "older than the current" in " ".join(out.stdout.split())
+
+
+def test_resume_follows_a_moved_project_and_an_interrupted_phase_one(tmp_path, home):
+    project = make_project(tmp_path)
+    cp(home, project, "start")  # interrupted before the first checkpoint
+    assert "STATUS: resume phase=1" in cp(home, project, "resume").stdout
+    cp(home, project, "phase", "1", "--summary", "spec")
+    moved = tmp_path / "Renamed"
+    project.rename(moved)
+    out = cp(home, moved, "resume")
+    assert "STATUS: resume phase=2" in out.stdout and f"PROJECT_DIR: {moved.resolve()}" in out.stdout
+    assert wm(home)["project_dir"] == str(moved.resolve())
+    fresh = cp(home, moved, "start", "--new")
+    assert "started" in fresh.stdout and wm(home)["phases_completed"] == []  # a fresh prompt is a fresh build

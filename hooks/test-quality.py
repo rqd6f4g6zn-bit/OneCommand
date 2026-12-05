@@ -47,6 +47,7 @@ SOURCE_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".vue", ".svelte", ".as
 SKIP_DIRS = {"node_modules", ".next", "dist", "build", "out", ".git", ".onecommand", "e2e", "tests", "test",
              "__tests__", "coverage", "playwright-report", "test-results", "prisma", "public", "docs", "vendor",
              ".turbo", ".vercel", ".cache"}
+PRUNE_DIRS = {"node_modules", ".next", "dist", "build", "out", "coverage", "playwright-report", "test-results", "vendor"}
 SKIP_FILES = {"package.json", "package-lock.json", "tsconfig.json", ".onecommand-spec.json", "components.json"}
 
 ID_IN_TITLE = re.compile(r"\bAC-\d{3,}\b")
@@ -145,8 +146,11 @@ def call_end(code: str, open_paren: int) -> int:
 def test_files(test_dir: Path) -> list[Path]:
     if not test_dir.is_dir():
         return []
-    return sorted(p for p in test_dir.rglob("*") if p.is_file() and p.name.endswith(TEST_SUFFIXES)
-                  and "node_modules" not in p.parts)
+    out: list[Path] = []
+    for base, dirs, files in os.walk(test_dir):  # pruned walk: the directory may be the project root
+        dirs[:] = [d for d in dirs if d not in PRUNE_DIRS and not d.startswith(".")]
+        out += [Path(base) / name for name in files if name.endswith(TEST_SUFFIXES)]
+    return sorted(out)
 
 
 def collect_tests(test_dir: Path) -> dict[str, list[dict[str, str]]]:
@@ -471,9 +475,13 @@ def restore_leftover(backup_dir: Path, project: Path) -> None:
         manifest = {}
     for name, target in manifest.items():
         bak = backup_dir / name
-        if bak.exists() and Path(target).is_relative_to(project):
-            Path(target).write_text(bak.read_text(encoding="utf-8"), encoding="utf-8")
-            print(f"[test-quality] restored {os.path.relpath(target, project)} from an interrupted removal check")
+        # The manifest lives in the project and could name anything: resolve first, so "../.." cannot
+        # point the restore at a file outside the project.
+        resolved = Path(target).resolve()
+        if not bak.exists() or not resolved.is_relative_to(project) or not resolved.is_file():
+            continue
+        resolved.write_text(bak.read_text(encoding="utf-8"), encoding="utf-8")
+        print(f"[test-quality] restored {os.path.relpath(resolved, project)} from an interrupted removal check")
     shutil.rmtree(backup_dir, ignore_errors=True)
 
 

@@ -42,7 +42,9 @@ phase agent must open each one and finish or rewrite it (Step 6).
 
 Stop here.
 
-**If STATUS is `resume phase=N`:** continue with Step 2.
+**If STATUS is `resume phase=N`:** continue with Step 2. `phase=1` means the build was interrupted before its
+first checkpoint: continue Phase 1 of `commands/onecommand.md` (without `--new` on `checkpoint.py start`) and
+check the `INTERRUPTED_FILES` first.
 
 ## Step 2: Change to project directory
 

@@ -64,7 +64,9 @@ def unfinished(path):
     except (OSError, ValueError):
         return None
     done = wm.get("phases_completed") or []
-    return wm if done and 8 not in done and not wm.get("finished_at") else None
+    # Also a build that was interrupted in Phase 1, before its first checkpoint.
+    started = done or wm.get("phase_in_progress")
+    return wm if started and 8 not in done and not wm.get("finished_at") else None
 
 if "--resume" not in args and args != "":
     print("MODE: new_build")
@@ -191,8 +193,11 @@ Context stays small because heavy work happens in subagents, not in this convers
 
 Set `PROJECT_DIR` (the current directory, or the subdirectory chosen in pre-flight) and open the build record:
 ```bash
-python3 "$OC_ROOT/hooks/checkpoint.py" --project-dir "$PROJECT_DIR" --oc-root "$OC_ROOT" start --prompt-file ~/.onecommand/prompt.txt
+python3 "$OC_ROOT/hooks/checkpoint.py" --project-dir "$PROJECT_DIR" --oc-root "$OC_ROOT" start --new --prompt-file ~/.onecommand/prompt.txt
 ```
+`--new` belongs to MODE `new_build`: a fresh prompt always starts a fresh build, also in a folder that still holds
+the state of an unfinished one. When this run is a resume at Phase 1, leave `--new` out so the interrupted build
+(and its list of half-written files) continues.
 
 Dispatch `onecommand:brain-agent` (foreground) — agent detection, memory READ, RECALL similar projects, collab plan. Pass `OC_ROOT` and `PROJECT_DIR`.
 

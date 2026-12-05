@@ -121,6 +121,13 @@ def cmd_suggest(args: argparse.Namespace) -> int:
     return 0 if version else 1
 
 
+def detect_pm(project: Path) -> str:
+    for lock, pm in (("pnpm-lock.yaml", "pnpm"), ("yarn.lock", "yarn"), ("bun.lockb", "bun"), ("bun.lock", "bun")):
+        if (project / lock).exists():
+            return pm
+    return "npm"
+
+
 def cmd_apply(args: argparse.Namespace) -> int:
     project = Path(args.project_dir).resolve()
     current = installed_version(project)
@@ -130,7 +137,13 @@ def cmd_apply(args: argparse.Namespace) -> int:
         return 1
     if version == current:
         return 0
-    rc, out = sh(["npm", "install", "-D", "--save-exact", f"@playwright/test@{version}"], project, timeout=600)
+    # Pin with the project's own package manager — `npm install` in a pnpm or yarn project changes
+    # package.json but not its lockfile, and the next frozen install fails.
+    pm = getattr(args, "pm", None) or detect_pm(project)
+    spec = f"@playwright/test@{version}"
+    install = {"pnpm": ["pnpm", "add", "-D", "--save-exact", spec], "yarn": ["yarn", "add", "-D", "--exact", spec],
+               "bun": ["bun", "add", "-d", "--exact", spec]}.get(pm, ["npm", "install", "-D", "--save-exact", spec])
+    rc, out = sh(install, project, timeout=600)
     if rc != 0:
         print(out[-1500:], file=sys.stderr)
         return 1
@@ -146,6 +159,8 @@ def main(argv: list[str] | None = None) -> int:
     for name, func in (("suggest", cmd_suggest), ("apply", cmd_apply)):
         p = sub.add_parser(name)
         p.add_argument("--candidates", nargs="*", default=[], help="extra versions to try")
+        p.add_argument("--pm", choices=("npm", "pnpm", "yarn", "bun"),
+                       help="package manager to pin with (default: detected from the lockfile)")
         p.set_defaults(func=func)
     args = parser.parse_args(argv)
     if not (Path(args.project_dir) / "package.json").exists():

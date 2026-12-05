@@ -461,6 +461,8 @@ compose_file() {
 # later step fails with a misleading message, so say what is missing and how to get it.
 require_install() {
   [ -d node_modules ] && return 0
+  # Yarn Plug'n'Play installs have no node_modules by design; its loader file is the installed state.
+  { [ -f .pnp.cjs ] || [ -f .pnp.js ] || [ -f .pnp.loader.mjs ]; } && return 0
   record install fail "" 0 "" "dependencies are not installed (no node_modules)"
   {
     echo "===== install (not an application bug) ====="
@@ -617,7 +619,9 @@ stage_e2e() {
   # was once "verified 3/3" by tests that never clicked and never looked for the promised text.
   local test_dir quality_rc=0
   test_dir="$(sed -n "s/.*testDir:[[:space:]]*['\"]\([^'\"]*\)['\"].*/\1/p" "$config" | head -1)"
-  [ -n "$test_dir" ] || test_dir="e2e/acceptance"
+  # No literal testDir: Playwright's default is the directory of the config file — check there,
+  # not in a fixed folder the suite may not use.
+  [ -n "$test_dir" ] || test_dir="."
   if [ -d "$test_dir" ]; then
     run_step test-quality 120 python3 "$SCRIPT_DIR/test-quality.py" lint --spec "$spec" --test-dir "$test_dir" \
       --out "$OUT_DIR/test-quality.json" || quality_rc=1
@@ -633,7 +637,7 @@ stage_e2e() {
   # handing the healer a wall of identical launch errors.
   if grep -q "Executable doesn't exist" "$OUT_DIR/e2e.log" 2>/dev/null; then
     cp "$OUT_DIR/e2e.log" "$OUT_DIR/e2e-browser-mismatch.log"
-    if run_step browser-pin 600 python3 "$SCRIPT_DIR/playwright-pin.py" --project-dir "$PROJECT_DIR" apply \
+    if run_step browser-pin 600 python3 "$SCRIPT_DIR/playwright-pin.py" --project-dir "$PROJECT_DIR" apply --pm "$PM" \
        && grep -q "pinned" "$OUT_DIR/browser-pin.log"; then
       log "  ↻ @playwright/test pinned to the installed browsers — running the tests again"
       sed -i.bak '/^e2e\t/d' "$STEPS_FILE" && rm -f "$STEPS_FILE.bak"
@@ -733,19 +737,23 @@ else
   log "Project: $PROJECT_DIR · package manager: $PM · stage: $STAGE"
   OVERALL=0
   case "$STAGE" in
-    static) stage_static || OVERALL=1 ;;
-    e2e)    stage_e2e    || OVERALL=1 ;;
-    tour)   stage_tour   || OVERALL=1 ;;
+    static) if stage_static; then S_STATIC=pass; else S_STATIC=fail; OVERALL=1; fi ;;
+    e2e)    if stage_e2e;    then S_E2E=pass;    else S_E2E=fail;    OVERALL=1; fi ;;
+    tour)   if stage_tour;   then S_TOUR=pass;   else S_TOUR=fail;   OVERALL=1; fi ;;
     all)
       if stage_static; then
+        S_STATIC=pass
         if stage_e2e; then
-          stage_tour || OVERALL=1
+          S_E2E=pass
+          if stage_tour; then S_TOUR=pass; else S_TOUR=fail; OVERALL=1; fi
         else
+          S_E2E=fail
           OVERALL=1
           record tour skipped "" 0 "" "e2e stage failed"
           log "  ○ tour skipped — e2e stage failed"
         fi
       else
+        S_STATIC=fail
         OVERALL=1
         record e2e skipped "" 0 "" "static stage failed"
         record tour skipped "" 0 "" "static stage failed"
@@ -756,9 +764,29 @@ else
 fi
 
 FINISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+S_STATIC="${S_STATIC:-}" S_E2E="${S_E2E:-}" S_TOUR="${S_TOUR:-}" \
 python3 - "$STEPS_FILE" "$OUT_DIR" "$STAGE" "$PROJECT_DIR" "$PM" "$STARTED_AT" "$FINISHED_AT" "$OVERALL" << 'PYEOF'
 import json, os, sys
 steps_file, out_dir, stage, project, pm, started, finished, overall = sys.argv[1:9]
+
+# result.json holds the LAST run, which may be one stage only. stages.json keeps the latest verdict of
+# every stage, so "verified" can require all three instead of trusting whichever ran last.
+stages_path = os.path.join(out_dir, "stages.json")
+try:
+    stages = json.load(open(stages_path))
+except (OSError, ValueError):
+    stages = {}
+for name, env in (("static", "S_STATIC"), ("e2e", "S_E2E"), ("tour", "S_TOUR")):
+    if os.environ.get(env):
+        stages[name] = {"passed": os.environ[env] == "pass", "at": finished}
+        if os.environ[env] != "pass":   # a failed stage invalidates what was verified after it
+            for later in ("static", "e2e", "tour")[("static", "e2e", "tour").index(name) + 1:]:
+                stages.pop(later, None)
+if stages:
+    with open(stages_path + ".tmp", "w") as f:
+        json.dump(stages, f, indent=2)
+        f.write("\n")
+    os.replace(stages_path + ".tmp", stages_path)
 steps = []
 with open(steps_file) as f:
     for line in f:

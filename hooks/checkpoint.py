@@ -49,6 +49,8 @@ PHASES = {
     8: "Delivery report",
 }
 GATE_PHASES = (4, 6)  # their status is the gate's verdict
+GATE_STAGES = ("static", "e2e", "tour")
+WHOLE_GATE = ("all", "ml")  # result.json stages that cover a whole gate run
 NEVER_RAN = "the quality gate never ran (no .onecommand/gate/result.json)"
 COMPANY = "USC Software UG"
 COMPANY_URL = "usc-software-ug.de"
@@ -322,6 +324,16 @@ def cmd_finish(args: argparse.Namespace) -> int:
     return cmd_phase(args)
 
 
+def screenshots_fingerprint(shots: list[Path]) -> str:
+    """Same fingerprint as hooks/design-review.py: names and bytes of the tour screenshots."""
+    import hashlib
+    h = hashlib.sha256()
+    for p in shots:
+        h.update(p.name.encode())
+        h.update(p.read_bytes())
+    return h.hexdigest()
+
+
 def verdict_of(project: Path) -> tuple[bool, list[str]]:
     """Is the build verified? Gate passed (or not applicable) and the screenshot review is complete."""
     reasons: list[str] = []
@@ -334,6 +346,20 @@ def verdict_of(project: Path) -> tuple[bool, list[str]]:
         failing = ", ".join(r.get("failed_steps") or []) or "unknown step"
         extra = f", {acc.get('blocking_passed')}/{acc.get('blocking')} must-criteria" if acc else ""
         reasons.append(f"quality gate FAILED at: {failing}{extra}")
+    elif not r.get("not_applicable"):
+        # result.json is the LAST run and may cover one stage only (a tour re-run after a UI fix).
+        # "Verified" needs every stage: the per-stage record, or one run of the whole gate.
+        try:
+            stages = json.loads((project / ".onecommand" / "gate" / "stages.json").read_text())
+        except (OSError, ValueError):
+            stages = None
+        if stages is not None:
+            open_stages = [f"{s} ({'failed' if s in stages else 'never ran'})" for s in GATE_STAGES
+                           if not (stages.get(s) or {}).get("passed")]
+            if open_stages:
+                reasons.append(f"gate stage(s) not passed: {', '.join(open_stages)}")
+        elif r.get("stage") not in WHOLE_GATE:
+            reasons.append(f"only the gate stage '{r.get('stage')}' ran — run the whole gate (--stage all)")
     review = project / ".onecommand" / "tour" / "review.md"
     if review.exists():
         text = review.read_text(encoding="utf-8", errors="replace")
@@ -342,13 +368,19 @@ def verdict_of(project: Path) -> tuple[bool, list[str]]:
             reasons.append(f"screenshot review open: {open_items} screenshot(s) not reviewed")
     # Independent design review: required once it was prepared (web builds with tour screenshots).
     review_dir = project / ".onecommand" / "design-review"
-    if (review_dir / "packet.json").exists():
+    tour_dir = project / ".onecommand" / "tour"
+    shots = sorted(tour_dir.glob("*.png")) if tour_dir.is_dir() else []
+    # Required whenever the tour produced screenshots — not only when someone remembered to prepare it —
+    # and only a review of the CURRENT screenshots counts.
+    if shots or (review_dir / "packet.json").exists():
         try:
             design = json.loads((review_dir / "verdict.json").read_text())
         except (OSError, ValueError):
             design = None
         if design is None:
             reasons.append("independent design review not done")
+        elif shots and design.get("fingerprint") != screenshots_fingerprint(shots):
+            reasons.append("design review is older than the current screenshots")
         elif not design.get("passed"):
             reasons.append(f"design review not passed ({design.get('score')}/100)")
     return not reasons, reasons
@@ -381,7 +413,11 @@ def cmd_resume(args: argparse.Namespace) -> int:
     project = project_of(args)
     own, last = load_project_wm(project), load_wm()
     wm = own if is_active(own) else None
-    if wm is None and is_active(last) and last.get("phases_completed"):
+    if wm is not None:
+        # The state file travels with the folder: after a move or rename the folder we are in is the
+        # project, whatever path was stored when the build started.
+        wm["project_dir"] = str(project)
+    if wm is None and is_active(last) and (last.get("phases_completed") or last.get("phase_in_progress")):
         wm = last
     if wm is None:
         print("STATUS: no_active_build")

@@ -134,3 +134,23 @@ def test_interrupted_mutation_is_restored_on_the_next_run(tmp_path):
     assert "restored src/server.ts" in proc.stdout
     assert src.read_text() == "const msg = 'Title is required';\n" and not backup.exists()
     assert proc.returncode == 0 and "inconclusive" in proc.stdout  # `false` produced no results: never a false verdict
+
+
+def test_restore_never_writes_outside_the_project(tmp_path):
+    root = project(tmp_path / "proj", (FIXTURE / "e2e" / "acceptance" / "notes.spec.ts").read_text())
+    outside = tmp_path / "outside.txt"
+    outside.write_text("keep me")
+    backup = root / ".onecommand" / "gate" / "mutation-backup"
+    backup.mkdir(parents=True)
+    (backup / "0.bak").write_text("overwritten")
+    write_json(backup / "manifest.json", {"0.bak": str(root / ".." / "outside.txt")})
+    py("test-quality.py", "mutate", "--project-dir", str(root), "--test-cmd", "false")
+    assert outside.read_text() == "keep me"
+
+
+def test_tests_are_found_from_the_project_root_without_walking_node_modules(tmp_path):
+    root = project(tmp_path, (FIXTURE / "e2e" / "acceptance" / "notes.spec.ts").read_text())
+    (root / "node_modules" / "pkg").mkdir(parents=True)
+    (root / "node_modules" / "pkg" / "x.spec.ts").write_text("test('AC-001: fake', async () => {});")
+    proc = py("test-quality.py", "lint", "--spec", str(root / ".onecommand-spec.json"), "--test-dir", str(root))
+    assert proc.returncode == 0 and "3 criteria" in proc.stdout
