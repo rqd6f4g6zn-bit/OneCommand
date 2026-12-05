@@ -133,7 +133,6 @@ test('AC-003: GET /api/notes returns the seeded note', async ({ request }) => {
         assert "AC-002: none of the texts" in (app / ".onecommand" / "gate" / "errors.txt").read_text()
     finally:
         spec.write_text(original)
-        (app / ".onecommand" / "test-changes.md").write_text("- notes.spec.ts: restored after the hollow-test check\n")
 
 
 def test_a_test_that_survives_a_broken_app_fails_the_removal_check(app):
@@ -153,6 +152,17 @@ def test_a_test_that_survives_a_broken_app_fails_the_removal_check(app):
         assert "'Title is required'" in (app / "src" / "server.ts").read_text()  # source restored
     finally:
         spec.write_text(original)
+
+
+def test_e2e_stage_without_installed_dependencies_says_so_at_once(tmp_path):
+    bare = tmp_path / "notes-app"
+    shutil.copytree(FIXTURE, bare, ignore=IGNORE)
+    out = gate(bare, "--stage", "e2e")
+    assert out.returncode == 1 and "database not ready" not in out.stdout
+    result, errors = json.loads((bare / ".onecommand" / "gate" / "result.json").read_text()), \
+        (bare / ".onecommand" / "gate" / "errors.txt").read_text()
+    assert result["failed_steps"] == ["install"] and result["explain"][0]["step"] == "install"
+    assert errors.startswith("===== WAS IST PASSIERT") and "node_modules is missing" in errors and "--stage all" in errors
 
 
 def test_lint_error_blocks_before_e2e(app):

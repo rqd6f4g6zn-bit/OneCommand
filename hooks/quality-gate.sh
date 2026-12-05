@@ -457,6 +457,21 @@ compose_file() {
   return 1
 }
 
+# require_install — the e2e and tour stages run the installed app. Without node_modules every
+# later step fails with a misleading message, so say what is missing and how to get it.
+require_install() {
+  [ -d node_modules ] && return 0
+  record install fail "" 0 "" "dependencies are not installed (no node_modules)"
+  {
+    echo "===== install (not an application bug) ====="
+    echo "node_modules is missing — the ${STAGE} stage needs the installed app."
+    echo "Fix: run the static stage first: bash \"${SCRIPT_DIR}/quality-gate.sh\" --project-dir \"${PROJECT_DIR}\" --stage all"
+    echo ""
+  } >> "$OUT_DIR/errors.txt"
+  log "  ✗ install — node_modules is missing; run --stage static or --stage all first"
+  return 1
+}
+
 DATABASE_READY=false
 prepare_database() {
   [ "$DATABASE_READY" = true ] && return 0
@@ -476,6 +491,12 @@ prepare_database() {
   while :; do
     if run_step database "$STEP_TIMEOUT" "${EXEC[@]}" prisma db push --skip-generate --accept-data-loss; then
       break
+    fi
+    # Waiting only helps when the database is still starting. Any other failure (schema error,
+    # prisma not installed) is final — five retries used to hide the real cause behind
+    # "database not ready".
+    if ! grep -qiE "P1001|P1002|ECONNREFUSED|Can't reach database|connection refused|timed out|starting up" "$OUT_DIR/database.log"; then
+      return 1
     fi
     tries=$((tries + 1))
     [ "$tries" -ge 6 ] && return 1
@@ -576,6 +597,7 @@ stage_e2e() {
     return 1
   fi
 
+  require_install || return 1
   prepare_database || return 1
 
   # Browser binary. `playwright install` is a no-op when the revision this @playwright/test
@@ -606,6 +628,22 @@ stage_e2e() {
   rm -f "$results"
   PLAYWRIGHT_JSON_OUTPUT_NAME="$results" CI=true \
     run_step e2e "$E2E_TIMEOUT" "${EXEC[@]}" playwright test --config "$config" --reporter=list,json
+  # A browser revision mismatch is not an application bug and has one known fix: pin the
+  # @playwright/test version whose browsers are installed. Apply it and run once more instead of
+  # handing the healer a wall of identical launch errors.
+  if grep -q "Executable doesn't exist" "$OUT_DIR/e2e.log" 2>/dev/null; then
+    cp "$OUT_DIR/e2e.log" "$OUT_DIR/e2e-browser-mismatch.log"
+    if run_step browser-pin 600 python3 "$SCRIPT_DIR/playwright-pin.py" --project-dir "$PROJECT_DIR" apply \
+       && grep -q "pinned" "$OUT_DIR/browser-pin.log"; then
+      log "  ↻ @playwright/test pinned to the installed browsers — running the tests again"
+      sed -i.bak '/^e2e\t/d' "$STEPS_FILE" && rm -f "$STEPS_FILE.bak"
+      rm -f "$results"
+      PLAYWRIGHT_JSON_OUTPUT_NAME="$results" CI=true \
+        run_step e2e "$E2E_TIMEOUT" "${EXEC[@]}" playwright test --config "$config" --reporter=list,json
+    else
+      sed -i.bak '/^browser-pin\t/d' "$STEPS_FILE" && rm -f "$STEPS_FILE.bak"
+    fi
+  fi
   # The e2e exit code alone is not the verdict: the acceptance report checks that
   # every must-criterion has a passing test (a missing test is a failure too).
   browser_mismatch_hint
@@ -661,6 +699,7 @@ stage_tour() {
     printf '===== tour =====\npackage.json has no start script — the UI tour runs the production build.\n\n' >> "$OUT_DIR/errors.txt"
     return 1
   fi
+  require_install || return 1
   prepare_database || return 1
   local rc
   # The browser part gets the stage budget minus time for seed and server start.
@@ -740,6 +779,50 @@ result = {
 acc_path = os.path.join(out_dir, "acceptance.json")
 if stage in ("e2e", "all") and os.path.exists(acc_path):
     result["acceptance"] = json.load(open(acc_path)).get("summary")
+
+# What happened, in plain words — for the person reading the result and as the healer's first line.
+EXPLAIN = {
+    "install": ("Die Abhängigkeiten ließen sich nicht installieren oder fehlen.",
+                "install.log lesen: meist ein falscher Paketname, eine nicht existierende Version oder kein Netz. Danach --stage all."),
+    "prisma": ("Das Datenbankschema ist fehlerhaft (prisma generate schlug fehl).", "Fehler in prisma/schema.prisma beheben."),
+    "contract": ("Frontend und Backend passen nicht zum vereinbarten API-Vertrag.",
+                 "api_contract in der Spec ist die Quelle: Typen neu erzeugen (api-contract.py types), Handler und Aufrufe angleichen."),
+    "typecheck": ("Der Code hat Typfehler.", "Die gemeldeten Dateien und Zeilen korrigieren — nie mit any oder ts-ignore überdecken."),
+    "lint": ("Der Code verletzt Lint-Regeln.", "Die gemeldeten Stellen korrigieren — Regeln nicht abschalten."),
+    "build": ("Die App lässt sich nicht bauen.", "Ersten Fehler in build.log beheben; Folgefehler verschwinden oft mit."),
+    "unit": ("Unit-Tests schlagen fehl.", "Den Code korrigieren, nicht die Erwartung des Tests."),
+    "audit": ("Eine Abhängigkeit hat eine kritische Sicherheitslücke.", "Auf die korrigierte Version aktualisieren."),
+    "database-up": ("Die Datenbank ließ sich nicht starten (Docker).", "Läuft Docker? Ist der Port frei? Kein Fehler der App."),
+    "database": ("Das Schema ließ sich nicht in die Datenbank schreiben.",
+                 "database.log lesen: Datenbank nicht erreichbar (DATABASE_URL, Docker) oder Schemafehler."),
+    "seed": ("Die Startdaten ließen sich nicht einspielen.", "Fehler im Seed-Skript beheben (prisma/seed)."),
+    "browsers": ("Der Test-Browser fehlt und ließ sich nicht laden.",
+                 "Kein Fehler der App: playwright-pin.py apply ausführen oder den Download erlauben."),
+    "browser-pin": ("Keine installierte Browser-Version passt zu @playwright/test.",
+                    "Kein Fehler der App: npx playwright install chromium erlauben."),
+    "test-quality": ("Tests prüfen ihr Kriterium nicht wirklich (hohle Tests).",
+                     "Die genannten Tests so schreiben, dass sie die Schritte ausführen und die erwarteten Texte prüfen. App und Kriterium bleiben."),
+    "e2e": ("Browser-Tests schlagen fehl.", "Siehe „failing acceptance criteria“ unten: die App an das Kriterium anpassen."),
+    "acceptance": ("Nicht alle Muss-Kriterien sind durch einen bestandenen Test belegt.",
+                   "Fehlgeschlagene Kriterien in der App beheben; für fehlende (missing) den Test ergänzen."),
+    "mutation": ("Ein Test blieb grün, obwohl die App absichtlich kaputt gemacht wurde.",
+                 "Die Prüfung des genannten Tests auf den genauen Text des Kriteriums umstellen."),
+    "tour": ("Beim Durchklicken aller Seiten traten Fehler auf (Serverfehler, verlorene Anmeldung, leere Seiten).",
+             "tour.log und .onecommand/tour/report.json lesen und die genannten Seiten beheben."),
+    "calls": ("Die Testanrufe des Telefon-Assistenten schlagen fehl.", "calls.log lesen und Dialog oder Aktionen korrigieren."),
+}
+failed = result["failed_steps"]
+if failed:
+    result["explain"] = [{"step": f, "what": EXPLAIN.get(f, ("Schritt fehlgeschlagen.", ""))[0],
+                          "next": EXPLAIN.get(f, ("", f"{f}.log lesen."))[1]} for f in failed]
+    head = ["===== WAS IST PASSIERT (what happened) ====="]
+    for e in result["explain"]:
+        head += [f"✗ {e['step']}: {e['what']}", f"  Nächster Schritt: {e['next']}"]
+    head += ["Zuerst den ersten Fehler beheben — spätere sind oft Folgefehler.", "", ""]
+    err_path = os.path.join(out_dir, "errors.txt")
+    body = open(err_path, encoding="utf-8", errors="replace").read() if os.path.exists(err_path) else ""
+    with open(err_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(head) + body)
 tmp = os.path.join(out_dir, ".result.json.tmp")
 with open(tmp, "w") as f:
     json.dump(result, f, indent=2)

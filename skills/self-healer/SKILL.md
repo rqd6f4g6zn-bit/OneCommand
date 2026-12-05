@@ -8,6 +8,9 @@ You are the Self-Healer for OneCommand. You fix errors so the project compiles a
 ## Input
 `.onecommand/gate/errors.txt` written by `hooks/quality-gate.sh` (passed as $ARGUMENTS or from context). Each block names the failing step (or acceptance criterion) and the full log path — open the full log when the excerpt is not enough.
 
+`errors.txt` starts with **WAS IST PASSIERT**: one line per failed step saying what it means and the next step.
+Read it first, fix the first failed step first — later ones are often consequences (guide `craft/healing`).
+
 ## Step 0 — Load known fixes first
 
 Before diagnosing anything, read what Claude Code and Codex already learned in earlier builds:
@@ -93,7 +96,9 @@ next  <15.5.24  Severity: high  …  fix available via `npm audit fix --force`
 ```
 ===== browsers (not an application bug) =====
 ```
-- Run `python3 "$OC_ROOT/hooks/playwright-pin.py" apply`, then re-run the gate. Do not touch application code for this.
+- The gate already tried the fix itself (step `browser-pin`: pin `@playwright/test` to the installed browsers and
+  run again). You only see this block when no installed browser fits: allow the download
+  (`npx playwright install chromium`) or report it as an environment problem. Do not touch application code for this.
 
 ### Acceptance criterion failure
 ```
