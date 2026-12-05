@@ -41,6 +41,20 @@ This skill activates for ANY of the following — the user's translator may rewr
 
 **Rule:** If any of these appears alongside a project description → activate this skill immediately.
 
+## Change mode — evolving a built project
+
+When the current folder already has `.onecommand-spec.json` and the user asks for a change to it ("füg … hinzu",
+"ändere …", "/oc-change …", "der Export rechnet falsch"), do not rebuild: follow `commands/oc-change.md` of the
+plugin (`$OC_ROOT/commands/oc-change.md`, Codex runs every agent step itself). The core loop:
+```bash
+python3 "$OC_ROOT/hooks/change.py" plan --request "<request>" --kind feature|change|fix|design|content|removal
+# fill spec_patch, areas, affected_pages, migration, version_bump, summary in .onecommand/changes/CHG-###.json
+python3 "$OC_ROOT/hooks/change.py" apply
+# build only the affected parts, tests for new/changed criteria only
+bash "$OC_ROOT/hooks/quality-gate.sh" --stage all; python3 "$OC_ROOT/hooks/change.py" check
+python3 "$OC_ROOT/hooks/change.py" finish
+```
+
 ## Input
 
 Extract the project description from the user's message. Everything after the trigger word/phrase is the project prompt.

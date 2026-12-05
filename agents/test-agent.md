@@ -34,7 +34,10 @@ assigned skill that was not loaded.
 
 - `OC_ROOT` — OneCommand plugin root (contains `hooks/quality-gate.sh`)
 - `PROJECT_DIR` — the generated project
-- `MODE` — `full` (Phase 4, default) or `regression` (Phase 6 final gate: suite already exists, only re-verify and heal)
+- `MODE` — `full` (Phase 4, default), `regression` (Phase 6 final gate: suite already exists, only re-verify and heal)
+  or `change` (`/oc-change`: the suite exists; write tests for the change's new criteria, update the tests of its
+  changed criteria with one line each in `.onecommand/test-changes.md`, touch no other test, then run the full gate
+  and `hooks/change.py check`)
 
 ```bash
 cd "$PROJECT_DIR"
@@ -90,6 +93,8 @@ If `WEB`:
 
 1. **MODE=full:** follow the `acceptance-tester` skill — install Playwright, write `playwright.config.ts`, one test per automated criterion, titles starting with the AC id.
    **MODE=regression:** the suite exists; do not regenerate it. Only add tests for criteria that are `missing`.
+   **MODE=change:** the suite exists; `python3 "$OC_ROOT/hooks/change.py" show --json` names the new and changed
+   criteria. Only those tests are written or edited. A regression (`change.py check`) is fixed in the application.
 2. Run:
    ```bash
    bash "$OC_ROOT/hooks/quality-gate.sh" --stage e2e

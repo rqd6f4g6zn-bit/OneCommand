@@ -194,6 +194,14 @@ add the uptime checks, set the alert e-mail, retention 90 days, privacy-policy s
 
 ---
 
+## Änderungen später
+
+<one paragraph: further changes go through `/oc-change "<Änderung>"` in the project folder — the change gets its
+own acceptance criteria, only the affected parts are rebuilt, and the full gate proves that everything that works
+today keeps working. Every change is listed in .onecommand/changes/ and in CHANGELOG.md>
+
+---
+
 ## Open Issues
 
 <only if the gate failed: list failing steps and AC ids from result.json / acceptance.json with one line each;

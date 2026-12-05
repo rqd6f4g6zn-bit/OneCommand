@@ -6,7 +6,7 @@ OneCommand is a Claude Code plugin that builds complete, production-ready softwa
 
 ```
 .claude-plugin/plugin.json   # Plugin manifest
-commands/                    # Slash commands (/onecommand, /onecommand-status, /oc-save, /oc-resume, /oc-doctor, /oc-update, /oc-skills, /emil, /unslop)
+commands/                    # Slash commands (/onecommand, /oc-change, /onecommand-status, /oc-save, /oc-resume, /oc-doctor, /oc-update, /oc-skills, /emil, /unslop)
 skills/                      # Reusable skills invoked by agents and commands
 agents/                      # Specialized agents for each build phase
 hooks/                       # hooks.json (SessionStart auto-update) + build scripts (see below)
@@ -16,6 +16,8 @@ docs/superpowers/            # Design specs and implementation plans
 ## Commands
 
 - `/onecommand "<prompt>"` — Build a complete software system from a description
+- `/oc-change "<change>"` — Evolve a built project: spec patch with own criteria, only affected parts rebuilt,
+  full gate, every criterion that passed before must still pass (`hooks/change.py`)
 - `/onecommand-status` — Show current build phase progress
 - `/oc-save` — Save build state so `/clear` is safe
 - `/oc-resume` — Resume an interrupted build from the last completed phase
@@ -83,6 +85,13 @@ never stops for `/clear`. auto-clear SAVE is a silent checkpoint after every pha
   `static` (step `monitoring` in stage static) checks SDK, DSN from env, no `sendDefaultPii`, health route, probe,
   `.env.example`, `deploy/monitoring/` (GlitchTip); `probe` (stage tour) runs the production build against a local
   fake ingest and requires the test error without cookie/Authorization.
+- `hooks/change.py plan|show|apply|check|finish|abandon|list` (`/oc-change`): change records in
+  `.onecommand/changes/CHG-###.json` with a baseline (git, spec hash, acceptance verdicts) and a `spec_patch`
+  (set/add/change/remove). `apply` validates (new criteria continue the ids, changed ones keep id and `source`,
+  removals need a reason → `retired_criteria`, which `blueprint.py check` accepts) and re-runs the Phase 1
+  validators, restoring the spec on failure. `check` after the full gate: no regression of a criterion that passed
+  at the baseline, new/changed criteria pass, no undeclared destructive migration. `finish` bumps the version and
+  writes CHANGELOG.md.
 - Exit codes: 0 passed · 1 failed · 2 usage error · 3 not applicable (no package.json).
 
 ## Domain Blueprints

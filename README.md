@@ -205,6 +205,27 @@ python3 hooks/scene3d.py check --project-dir .               # every scene in me
 Games are a different build type (`game-engine-selector`, `threejs-builder`). The `web-3d` skill and
 `hooks/scene3d.py` are by GK DigitalStudio UG.
 
+## Changing a Built Project
+
+A delivered project keeps changing: "Online-Zahlung dazu", "Farben wie im neuen Logo", "der Export rechnet
+falsch". `/oc-change "<change>"` in the project folder does not rebuild and does not patch by hand:
+
+1. **Plan** — the change becomes a patch to the spec: new behaviour gets new acceptance criteria, changed
+   behaviour changes its criterion (same id, new revision), removed behaviour needs a reason.
+2. **Build** — only the affected parts (frontend, backend, database migration, integrations), in the
+   project's own components and design; tests only for the new and changed criteria.
+3. **Prove** — the full gate runs, and `hooks/change.py check` fails when any criterion that passed before
+   the change fails now, when a new criterion has no passing test, or when a migration would drop data that
+   the change did not plan for.
+4. **Finish** — version bump, CHANGELOG entry, a section in the delivery report, its own git branch.
+
+```bash
+python3 hooks/change.py plan --request "Online-Zahlung mit Stripe" --kind feature
+python3 hooks/change.py apply      # after the spec patch is written
+python3 hooks/change.py check      # after the build and quality-gate.sh --stage all
+python3 hooks/change.py list       # every change with its status and version
+```
+
 ## Fast on Phones
 
 Every web build gets a performance budget, and the gate measures it the way Google does: every page loaded
@@ -322,6 +343,7 @@ and without it the CLI stops waiting after 600 s. `bench/run.py` sets it.
 | Command | Description |
 |---------|-------------|
 | `/onecommand "<prompt>"` | Build a complete software system |
+| `/oc-change "<change>"` | Evolve a built project: own criteria for the change, only affected parts rebuilt, full gate, no regression |
 | `/onecommand-status` | Show current build phase progress |
 | `/oc-save` | Save build state so `/clear` is safe at any moment |
 | `/oc-resume` | Continue an interrupted build from the last phase |

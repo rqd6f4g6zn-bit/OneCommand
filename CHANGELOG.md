@@ -2,6 +2,30 @@
 
 All notable changes to OneCommand. Versions follow `.claude-plugin/plugin.json`.
 
+## [1.20.0] — 2026-12-05
+
+A built project can change without losing its proof.
+
+### Added
+- **`/oc-change "<change>"`** (`commands/oc-change.md`): evolves a project OneCommand built. The request becomes a
+  change record with a baseline, a spec patch is written (new behaviour → new criteria, changed behaviour → the
+  criterion under its id with a new revision, removals with a reason), only the affected parts are rebuilt by the
+  Phase 2/3 agents, tests are written for the new and changed criteria only, the full gate runs, and the change
+  ends with a version bump, a CHANGELOG entry, a section in the delivery report and its own git branch. It asks
+  first only for removals, destructive migrations and changes to roles or prices.
+- **`hooks/change.py plan|show|apply|check|finish|abandon|list`**: records in `.onecommand/changes/CHG-###.json`
+  (baseline: git commit, spec hash, acceptance verdicts, version), the spec before each change in
+  `.onecommand/spec-history/`. `apply` refuses an empty patch, a feature or fix without a criterion, colliding or
+  out-of-order ids, a changed `source` tag, removals without a reason and replacing `acceptance_criteria` or
+  `api_contract` wholesale, then re-runs the Phase 1 validators and restores the spec when one fails. `check`
+  requires a full gate run after the change and fails on a regression (a criterion that passed at the baseline
+  fails now), a new or changed criterion without a passing test, a silent test edit, or a migration that drops or
+  retypes data without a declared data plan.
+- `retired_criteria`: criteria removed by a change keep their text, reason and change id; `blueprint.py check`
+  accepts a retired blueprint criterion instead of reporting it as dropped.
+- test-agent `MODE=change`; the delivery report points to `/oc-change`; Codex orchestrator change mode; `/oc-doctor`
+  checks the command.
+
 ## [1.19.0] — 2026-12-05
 
 Fast on phones, and errors after go-live reach the team.
