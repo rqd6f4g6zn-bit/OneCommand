@@ -204,6 +204,22 @@ gets that industry's own pages: menu with allergens for a restaurant, practice a
 a law firm, listings with energy data for an estate agent. See
 [the WordPress showcase](docs/showcase/wordpress-restaurant/README.md), built from one sentence.
 
+## Goes Live, Tested
+
+`/oc-ship` deploys the finished build to **Vercel**, **Fly.io**, **Hetzner** (any server with Docker
+Compose) or **Coolify** — and only calls it live when the public URL passes:
+
+- **SSL**: trusted certificate, TLS 1.2+, enough days left; `http://` redirects to `https://`
+- **Security headers**: HSTS, Content-Security-Policy, nosniff, frame protection, Referrer-Policy
+- **Impressum and Datenschutz**: linked from the home page, reachable, no placeholders, the operator's name
+- **No mixed content**, every public page and the health endpoint answer
+- **Acceptance tests tagged `@live`** (read-only) run against production
+
+A failing check rolls the platform back to the release that was live before and checks that one again.
+`/oc-ship plan` lists what is still missing (token, server, domain), `/oc-ship check <url>` tests any site,
+`/oc-ship rollback` restores by hand. Tokens stay in your environment; on Hetzner the `.env` never
+leaves the server.
+
 ## Knows the Domain
 
 Short prompts are enough. OneCommand ships 18 domain blueprints — **products** (CRM, online shop, appointment
@@ -278,6 +294,7 @@ and without it the CLI stops waiting after 600 s. `bench/run.py` sets it.
 | `/oc-skills [topic]` | Skill library: every bundled and installed skill, searchable by topic |
 | `/emil <task>` | Emil Kowalski's design-engineering skills in one command: polish, animations (build, review, audit, performance), native feel on phones, worst-case data, prototypes |
 | `/oc-update` | Install the latest OneCommand now (also happens automatically) |
+| `/oc-ship` | Deploy to Vercel, Fly.io, Hetzner or Coolify, test the live URL, roll back on failure |
 
 Builds are written to `~/Desktop/<ProjectName>` — never into the plugin folder. If the current
 directory already contains a OneCommand spec, that directory is used instead (resume case).

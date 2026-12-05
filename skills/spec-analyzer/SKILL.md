@@ -50,6 +50,11 @@ The user's raw project prompt (passed as $ARGUMENTS or from context).
    - `db_schema`: tables/models needed
    - `auth_type`: none | jwt | oauth | magic-link
    - `deploy_target`: vercel | railway | docker | fly
+   - `ship` (only when the prompt names a platform, server or domain — "auf Vercel", "auf meinem Hetzner-Server",
+     "unter www.example.de"): `{"target": "vercel|fly|hetzner|coolify", "url": "https://…", "pages": [public pages
+     from `pages`], "legal_name": "<operator in the Impressum>", "health_path": "/api/health"}` plus
+     `hetzner.host` / `fly.app` / `coolify.app_uuid` when given. `/oc-ship` (hooks/ship.py) deploys with it and
+     tests the live URL. Never put tokens or passwords here.
    - `extra_skills`: which optional skills to activate (marketing-skills if app needs landing page, etc.)
    - `build_targets`: array — always includes `"web"` for apps. Add `"mobile"` if the prompt mentions: iOS, Android, App Store, Google Play, Flutter, mobile app, iPhone, Smartphone-App, native app. (`game` / `os` projects: see below.)
    - `mobile_platforms`: `["ios", "android"]` (both by default if mobile detected), or a single one if explicitly mentioned. Omit for web-only builds.

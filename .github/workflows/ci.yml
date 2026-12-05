@@ -60,7 +60,7 @@ jobs:
 
   e2e:
     name: End to end (gate on Prisma + SQLite + Playwright, audit, playwright pin)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # playwright 1.56.1 has no chromium build for ubuntu-26.04 (ubuntu-latest since 2026-11)
     needs: tests
     steps:
       - uses: actions/checkout@v4

@@ -620,6 +620,14 @@ Report (1 line): "🧠 Brain updated: [N] builds in memory, [N] patterns learned
 
 Invoke the `delivery-reporter` skill. Its status badges come from `.onecommand/gate/result.json` and the acceptance matrix from `.onecommand/gate/acceptance.md` — a build whose gate failed is reported as NOT VERIFIED, never as complete.
 
+**Going live (`/oc-ship`).** Deploying is outward-facing: never deploy on your own initiative. Only when the
+user's prompt asked for it ("… und stell es online", "deploy to Vercel") and the gate passed, run
+`python3 "$OC_ROOT/hooks/ship.py" deploy --project-dir "$PROJECT_DIR"` (it refuses a failed gate, tests the
+live URL and rolls back on failure; exit 2 = something is missing, list it for the user). Otherwise the
+delivery report ends with the next step: `/oc-ship plan` shows what the chosen platform still needs, `/oc-ship`
+deploys. A `ship` section in the spec (target, url, pages, legal_name) is written by spec-analyzer when the
+prompt names a platform or domain.
+
 Close the build record:
 ```bash
 python3 "$OC_ROOT/hooks/checkpoint.py" --project-dir "$PROJECT_DIR" finish --summary "ONECOMMAND-DELIVERY.md written"

@@ -76,7 +76,7 @@ jobs:
 
 Create `Makefile` in the project root:
 ```makefile
-.PHONY: dev build test deploy clean install setup
+.PHONY: dev build test deploy ship clean install setup
 
 # Read deploy target from spec if available
 DEPLOY_TARGET := $(shell python3 -c "import json,sys; d=json.load(open('.onecommand-spec.json')); print(d.get('deploy_target','vercel'))" 2>/dev/null || echo "vercel")
@@ -113,6 +113,11 @@ else
 	@echo "Deploying with Docker..."
 	docker-compose up --build -d
 endif
+
+# Deploy + live checks (SSL, headers, Impressum, @live tests) + automatic rollback — target from spec.ship
+OC_ROOT ?= $(firstword $(wildcard $(HOME)/.claude/plugins/onecommand $(HOME)/OneCommand))
+ship:
+	python3 "$(OC_ROOT)/hooks/ship.py" deploy --project-dir .
 
 clean:
 	rm -rf .next node_modules dist build

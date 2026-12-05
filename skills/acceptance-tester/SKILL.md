@@ -186,6 +186,18 @@ test('AC-007: GET /api/workouts without a session returns 401', async ({ request
 | Asserting the URL right after a click races the navigation | `await expect(page).toHaveURL(...)` (auto-waits), never `page.url()` |
 | Data from a previous test leaks into a list assertion | Unique titles per test (`` `Note ${Date.now()}` ``) and filter by them |
 
+### Tag read-only criteria `@live`
+
+`/oc-ship` (hooks/ship.py) runs `--grep @live` against the production URL after every deploy and rolls
+back when one fails. Put ` @live` at the end of the title of every test that only **reads**: pages render,
+navigation, Impressum/Datenschutz links, public API reads, validation messages shown without submitting.
+Never tag a test that registers, logs in with a demo account, submits a form, uploads, pays or deletes —
+production has real data and no demo accounts.
+
+```ts
+test('AC-001: Home page shows the three service tiles @live', async ({ page }) => { … });
+```
+
 `helpers.ts` provides at least: `uniqueEmail()` (timestamp + random suffix, so reruns never collide), `signUpAndLogin(page)` that goes through the app's real registration UI, and `loginAs(page, email, password)`.
 
 ### Rules — non-negotiable
