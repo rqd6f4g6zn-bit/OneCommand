@@ -251,8 +251,9 @@ parallel and may only meet through the contract; the UI tour in Phase 4 logs in 
 ```bash
 python3 "$OC_ROOT/hooks/api-contract.py" validate --spec .onecommand-spec.json
 python3 "$OC_ROOT/hooks/ui-tour.py" validate --spec .onecommand-spec.json
+python3 "$OC_ROOT/hooks/i18n-check.py" validate --spec .onecommand-spec.json
 ```
-Exit 1 → complete `api_contract`, `metrics`, `pages` and `demo` in the spec (see spec-analyzer) and validate again.
+Exit 1 → complete `api_contract`, `metrics`, `pages`, `demo` and `locales` in the spec (see spec-analyzer) and validate again.
 
 Verify `.onecommand-spec.json` was created:
 ```bash
@@ -533,6 +534,7 @@ Do not display interim healer details to the user — just show:
 ```bash
 python3 -c "import json; r=json.load(open('.onecommand/gate/result.json')); a=r.get('acceptance') or {}; print('GATE', 'PASSED' if r['passed'] else 'FAILED', '| must', a.get('blocking_passed','-'), '/', a.get('blocking','-'))"
 python3 "$OC_ROOT/hooks/ui-tour.py" review-status --project-dir "$PROJECT_DIR"
+python3 "$OC_ROOT/hooks/i18n-check.py" review-status --project-dir "$PROJECT_DIR" --spec .onecommand-spec.json  # exit 3 = single language
 ```
 A gate that passed with an incomplete screenshot review is not done.
 

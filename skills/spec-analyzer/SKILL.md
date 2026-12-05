@@ -182,8 +182,11 @@ The user's raw project prompt (passed as $ARGUMENTS or from context).
    ```bash
    python3 "$OC_ROOT/hooks/api-contract.py" validate --spec .onecommand-spec.json
    python3 "$OC_ROOT/hooks/ui-tour.py" validate --spec .onecommand-spec.json
+   python3 "$OC_ROOT/hooks/i18n-check.py" validate --spec .onecommand-spec.json
    ```
-   Exit 1 → fix every `✗` line.
+   Exit 1 → fix every `✗` line. A product in more than one language (feature `i18n`, or the prompt names
+   languages) gets `locales`: `{"default": "de", "supported": ["de", "en"], "routing": "prefix"}`, translated
+   slugs in `locales.paths` (`{"en": {"/leistungen": "/services"}}`).
 
 5b. **Validate the acceptance criteria** — the build must not start with an untestable spec (always run `python3 "$OC_ROOT/hooks/blueprint.py" check --spec .onecommand-spec.json`: with a blueprint it fails when a module or criterion was dropped, without one when the domain brief is missing or thin):
    ```bash

@@ -7,11 +7,12 @@
 # swallowed by a pipe (`cmd | tee log; $?` reports tee's status, not cmd's).
 #
 # Stages:
-#   static  install → audit → prisma generate → API contract → typecheck → lint → build → unit tests
+#   static  install → audit → prisma generate → API contract → languages → typecheck → lint → build → unit tests
 #   e2e     database prep → Playwright acceptance tests → acceptance report
 #   tour    demo seed → production server → every page as every demo login, screenshots
 #           (hooks/ui-tour.py; skipped when the spec has no "demo" section), then test calls for
-#           phone assistants (hooks/call-sim.py, when the spec has a "voice" section)
+#           phone assistants (hooks/call-sim.py, when the spec has a "voice" section) and the language
+#           check per language (hooks/i18n-check.py live, when the spec has "locales")
 #   all     static, then e2e, then tour (each only runs when the previous one passed)
 #   (AI/ML projects — build_targets contain "ml" — are handed to hooks/ml-gate.py whatever the stage;
 #    WordPress sites — spec "wordpress" — to hooks/wp-gate.py with the same stage)
@@ -412,6 +413,12 @@ stage_static() {
     skip_step contract "spec has no api_contract"
   fi
 
+  # 2c. Languages (spec.locales) — every catalog complete, nothing untranslated, no hard-coded UI text.
+  if spec_has locales; then
+    run_step i18n 120 python3 "$SCRIPT_DIR/i18n-check.py" static --project-dir "$PROJECT_DIR" --spec .onecommand-spec.json || failed=1
+    promote_warnings i18n
+  fi
+
   # 3. typecheck
   if [ -n "$(pkg_script typecheck)" ]; then
     run_step typecheck "$STEP_TIMEOUT" "${RUN[@]}" typecheck || failed=1
@@ -653,6 +660,13 @@ stage_tour() {
   fi
   [ "$rc" -eq 0 ] || return 1
   promote_warnings tour
+
+  # Languages: html lang, hreflang, language switch and screenshots per language on the production build.
+  if spec_has locales; then
+    run_step i18n-live "$E2E_TIMEOUT" python3 "$SCRIPT_DIR/i18n-check.py" live --project-dir "$PROJECT_DIR" \
+      --spec .onecommand-spec.json --out "$PROJECT_DIR/.onecommand/i18n" || { cat "$OUT_DIR/i18n-live.log"; return 1; }
+    cat "$OUT_DIR/i18n-live.log"
+  fi
 
   # Phone / voice assistants: scripted test calls against the production server.
   if spec_has voice; then

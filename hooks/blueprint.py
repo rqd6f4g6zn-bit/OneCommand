@@ -412,6 +412,10 @@ def expand(bp: dict[str, Any], tier: str, exclude: dict[str, str], project_name:
         "acceptance_criteria": criteria,
         **extra,
     }
+    if "i18n" in draft["features"]:
+        # Languages the gate checks (hooks/i18n-check.py); spec-analyzer adjusts them to the prompt.
+        lang = draft["ui_language"]
+        draft["locales"] = {"default": lang, "supported": [lang, "en" if lang != "en" else "de"], "routing": "prefix"}
     if platform == "wordpress":
         wordpressify(draft, [bp, *with_bps])
     elif platform == "custom":

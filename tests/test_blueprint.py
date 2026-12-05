@@ -419,3 +419,12 @@ def test_custom_platform_is_recorded_without_wordpress(tmp_path):
     assert bp("expand", "website", "--platform", "custom", "--out", str(out)).returncode == 0
     spec = json.loads(out.read_text())
     assert spec["blueprint"]["platform"] == "custom" and "wordpress" not in spec
+
+
+def test_multilingual_website_gets_locales_the_gate_can_check(tmp_path):
+    out = tmp_path / "spec.json"
+    assert bp("expand", "website", "--tier", "pro", "--out", str(out)).returncode == 0
+    spec = json.loads(out.read_text())
+    assert spec["locales"] == {"default": "de", "supported": ["de", "en"], "routing": "prefix"}
+    assert py("i18n-check.py", "validate", "--spec", str(out)).returncode == 0
+    assert "locales" not in json.loads(bp("expand", "website", "--tier", "mvp").stdout)
