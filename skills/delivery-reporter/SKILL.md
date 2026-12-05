@@ -175,6 +175,25 @@ is set, a table of LCP / CLS / KB per page from .onecommand/tour/report.json aga
 
 ---
 
+## Performance (Handy)
+
+<only when .onecommand/perf/report.json exists: the page table from .onecommand/perf/report.md (LCP, FCP, CLS, TBT,
+JS, images, total, requests) against spec.performance_budget.mobile, the measuring profile in one line (412×823,
+CPU 4× slower, 150 ms, 1.6 Mbit/s, no cache), the Lighthouse scores when measured, and the open ⚠ findings with
+their fix as "Feinschliff" items — a passed budget with open findings is not an open issue>
+
+---
+
+## Monitoring
+
+<only when spec.monitoring is set: provider (GlitchTip self-hosted / Sentry), what is reported (server, browser via
+tunnel), health route, uptime paths, alert address (a demo fact until replaced), the probe result from
+.onecommand/gate/result.json (step monitoring-probe), and the steps of deploy/monitoring/README.md as a go-live
+checklist: start GlitchTip, create the project, set SENTRY_DSN + MONITORING_PROBE_TOKEN, send the test error,
+add the uptime checks, set the alert e-mail, retention 90 days, privacy-policy sentence>
+
+---
+
 ## Open Issues
 
 <only if the gate failed: list failing steps and AC ids from result.json / acceptance.json with one line each;

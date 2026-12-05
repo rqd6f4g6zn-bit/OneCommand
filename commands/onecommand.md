@@ -251,8 +251,12 @@ parallel and may only meet through the contract; the UI tour in Phase 4 logs in 
 ```bash
 python3 "$OC_ROOT/hooks/api-contract.py" validate --spec .onecommand-spec.json
 python3 "$OC_ROOT/hooks/ui-tour.py" validate --spec .onecommand-spec.json
+python3 "$OC_ROOT/hooks/perf-gate.py" validate --spec .onecommand-spec.json
+python3 "$OC_ROOT/hooks/monitoring-check.py" validate --spec .onecommand-spec.json
 ```
-Exit 1 → complete `api_contract`, `metrics`, `pages` and `demo` in the spec (see spec-analyzer) and validate again.
+Exit 1 → complete `api_contract`, `metrics`, `pages`, `demo`, `performance_budget` and `monitoring` in the spec
+(see spec-analyzer) and validate again. Exit 3 from perf-gate or monitoring-check on a web build means the
+section is missing: spec-analyzer adds it ("Performance budget and error monitoring").
 
 Verify `.onecommand-spec.json` was created:
 ```bash
@@ -423,6 +427,14 @@ The `live-integrations` skill reads `production_dependencies` from the spec and 
 
 Only generates what is listed in `production_dependencies` — no unused integrations.
 Every integration also implements the `ONECOMMAND_E2E=1` test mode (e-mail → local outbox, payments → test mode, credentials login next to OAuth), so Phase 4 can verify these flows end-to-end.
+
+### 3a': Error monitoring (in the 3a subagent, when the spec has `monitoring`)
+
+The same phase runner loads the `error-monitoring` skill after `live-integrations` and wires the error reporter:
+Sentry-compatible SDK with the DSN from the environment, PII scrubbing, the health route with the monitoring
+probe, `.env.example`, `deploy/monitoring/` (GlitchTip compose file + setup guide with the uptime checks). It
+finishes when `python3 "$OC_ROOT/hooks/monitoring-check.py" static --project-dir "$PROJECT_DIR"` exits 0; the
+gate's `tour` stage then sends the probe error through the production build.
 
 ### 3b: Integration (`general-purpose` subagent)
 

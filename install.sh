@@ -13,7 +13,7 @@
 set -euo pipefail
 
 PLUGIN_NAME="onecommand"
-PLUGIN_VERSION="1.18.0"
+PLUGIN_VERSION="1.19.0"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 DRY_RUN=false
@@ -178,7 +178,7 @@ for manifest in "$REPO_ROOT/.claude-plugin/plugin.json" "$REPO_ROOT/commands/one
                 "$REPO_ROOT/hooks/playwright-pin.py" "$REPO_ROOT/hooks/blueprint.py" \
                 "$REPO_ROOT/hooks/api-contract.py" "$REPO_ROOT/hooks/ui-tour.py" \
                 "$REPO_ROOT/hooks/ml-gate.py" "$REPO_ROOT/hooks/video.py" "$REPO_ROOT/hooks/dataset.py" \
-                "$REPO_ROOT/hooks/call-sim.py"; do
+                "$REPO_ROOT/hooks/call-sim.py" "$REPO_ROOT/hooks/perf-gate.py" "$REPO_ROOT/hooks/monitoring-check.py"; do
   if [ ! -f "$manifest" ]; then
     err "Not a OneCommand checkout: $manifest missing (REPO_ROOT=$REPO_ROOT)"
     exit 1
@@ -562,6 +562,7 @@ BUNDLED_SKILLS=(
   "stack-detector"
   "self-healer"
   "live-integrations"
+  "error-monitoring"
   "codex-setup"
   "cross-agent-sync"
   "automation-installer"

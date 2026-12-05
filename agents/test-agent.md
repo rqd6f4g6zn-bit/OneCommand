@@ -134,6 +134,23 @@ server with fresh secrets, every page as every demo login.
    ```
    exits 0. Max 3 review rounds; findings left after that go into the final report.
 
+## Stage D — phone visit and monitoring probe (part of the `tour` stage)
+
+The same `--stage tour` run continues after the tour:
+
+- **perf** (spec `performance_budget`): `hooks/perf-gate.py` loads every static page as a phone would —
+  412×823, CPU 4× slower, 150 ms round trip, 1.6 Mbit/s, no cache — and fails when a value of
+  `performance_budget.mobile` is exceeded (LCP, FCP, CLS, TBT, JS/CSS/font/image/total KB, requests) or a
+  Lighthouse category stays below `performance_budget.lighthouse`. `.onecommand/perf/report.md` names the
+  LCP element, the biggest files and the fix for each violation. Fix it in the app: right-sized AVIF/WebP images
+  with `srcset`, a non-lazy LCP image with `fetchpriority="high"`, `dynamic import()` for heavy components,
+  subset WOFF2 fonts, compression and long cache headers. **Never raise a budget value in the spec** to pass —
+  the budget is the customer's requirement. ⚠ findings (audits) are recorded as warnings; fix them when cheap.
+- **monitoring-probe** (spec `monitoring`): `hooks/monitoring-check.py probe` starts the production build with
+  the DSN pointing at a local fake GlitchTip and sends the probe. Missing event → the SDK is not initialised in
+  the production server or the route does not `await Sentry.flush()`; cookie/Authorization in the event → fix
+  `beforeSend` (skill `error-monitoring`, Step 3). The static stage's `monitoring` step checks the wiring first.
+
 ## Escalation inside the budget
 
 Keep a list of error signatures (first error line of each failing step / criterion id). If the **same signature survives two healing rounds**, stop patching symptoms:
@@ -159,7 +176,7 @@ EOF
 ```
 
 **Passed:**
-> "✅ Quality gate passed on round [N] — build, lint, types, API contract, unit tests, [X]/[X] must-criteria and the UI tour ([S] screenshots reviewed) green."
+> "✅ Quality gate passed on round [N] — build, lint, types, API contract, unit tests, [X]/[X] must-criteria, the UI tour ([S] screenshots reviewed), the phone budget and the monitoring probe green."
 
 **Still failing after the budget:**
 ```

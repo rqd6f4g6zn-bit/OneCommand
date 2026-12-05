@@ -185,9 +185,14 @@ def validate(spec: dict[str, Any]) -> list[str]:
         errors.append("demo.seed_command is empty")
     budget = spec.get("performance_budget")
     if budget is not None:
-        if not isinstance(budget, dict) or not budget or set(budget) - {"lcp_ms", "cls", "page_kb"}:
-            errors.append("performance_budget takes lcp_ms, cls and/or page_kb, e.g. {\"lcp_ms\": 2500, \"cls\": 0.1, \"page_kb\": 1500}")
-        elif any(not isinstance(v, (int, float)) or v < 0 for v in budget.values()):
+        # lcp_ms, cls, page_kb: the tour's desktop budget. mobile, lighthouse, pages, max_pages: the phone visit
+        # (hooks/perf-gate.py validates those).
+        desktop = {k: v for k, v in budget.items() if k in ("lcp_ms", "cls", "page_kb")} if isinstance(budget, dict) else {}
+        if not isinstance(budget, dict) or not budget or set(budget) - {"lcp_ms", "cls", "page_kb", "mobile", "lighthouse",
+                                                                         "pages", "max_pages"}:
+            errors.append("performance_budget takes lcp_ms, cls and/or page_kb (desktop, UI tour) and mobile, lighthouse, "
+                          "pages, max_pages (phone visit, perf-gate.py), e.g. {\"lcp_ms\": 2500, \"cls\": 0.1, \"page_kb\": 1500}")
+        elif any(not isinstance(v, (int, float)) or v < 0 for v in desktop.values()):
             errors.append("performance_budget values must be non-negative numbers")
     return errors
 

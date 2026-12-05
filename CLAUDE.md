@@ -30,8 +30,8 @@ docs/superpowers/            # Design specs and implementation plans
 ```
 Phase 1: Spec          → spec-analyzer (incl. acceptance_criteria, validated) + stack-detector
 Phase 2: Parallel      → frontend-agent (Claude, 3D scenes via web-3d) + backend-agent (Codex)
-Phase 3: Integration   → integration subagent + live-integrations + marketing-agent
-Phase 4: Gate          → test-agent: quality-gate.sh static → acceptance-tester (Playwright) → e2e → tour + screenshot review; self-healer
+Phase 3: Integration   → integration subagent + live-integrations + error-monitoring + marketing-agent
+Phase 4: Gate          → test-agent: quality-gate.sh static → acceptance-tester (Playwright) → e2e → tour + screenshot review → phone visit (perf) → monitoring probe; self-healer
 Phase 5: Automations   → automation-installer skill
 Phase 6: Exceed        → exceed-expectations + security-agent + demo-cleaner, then regression gate
 Phase 7: Self-Improve  → self-improve-agent (writes to ~/.onecommand/memory/)
@@ -74,6 +74,15 @@ never stops for `/clear`. auto-clear SAVE is a silent checkpoint after every pha
   size and geometry compression per model, poster ≤ 200 KB, and per component reduced-motion handling, a
   no-WebGL fallback, lazy loading, an accessible name, HTML controls for configurators and credits for
   third-party models; used by the `web-3d` skill. Games use `threejs-builder`.
+- `hooks/perf-gate.py validate|defaults|run` (stage `tour`, step `perf`, also in wp-gate): the phone visit —
+  Lighthouse's mobile profile (412×823, CPU 4×, 150 ms, 1.6 Mbit/s, no cache), every static page against
+  `spec.performance_budget.mobile` (LCP, FCP, CLS, TBT, JS/CSS/font/image/total KB, requests), Lighthouse category
+  minimums from `performance_budget.lighthouse` (needs `lighthouse` in the project), audits with fixes as warnings.
+  The top-level `lcp_ms`/`cls`/`page_kb` stay the UI tour's desktop budget. Report: `.onecommand/perf/report.md`.
+- `hooks/monitoring-check.py validate|static|probe` (spec `monitoring`; skill `error-monitoring`, Phase 3):
+  `static` (step `monitoring` in stage static) checks SDK, DSN from env, no `sendDefaultPii`, health route, probe,
+  `.env.example`, `deploy/monitoring/` (GlitchTip); `probe` (stage tour) runs the production build against a local
+  fake ingest and requires the test error without cookie/Authorization.
 - Exit codes: 0 passed · 1 failed · 2 usage error · 3 not applicable (no package.json).
 
 ## Domain Blueprints

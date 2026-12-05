@@ -2,6 +2,40 @@
 
 All notable changes to OneCommand. Versions follow `.claude-plugin/plugin.json`.
 
+## [1.19.0] — 2026-12-05
+
+Fast on phones, and errors after go-live reach the team.
+
+### Added
+- **Phone visit in the gate** (`hooks/perf-gate.py`, stage `tour`, step `perf`): every static page of the spec loaded
+  like Lighthouse's mobile profile — 412×823, CPU 4× slower, 150 ms, 1.6 Mbit/s, no cache, a fresh browser per page,
+  the demo login for pages behind it. Measures FCP, LCP (with the element), CLS, TBT, requests and bytes per type
+  and checks them against `performance_budget.mobile`. The UI tour's desktop check measured 10 Mbit/s without
+  CPU slowdown, where a 1 MB hero image and 600 KB of JavaScript still passed.
+- **Audits with fixes** (warnings): images more than twice the shown size, JPEG/PNG over 100 KB, a lazy-loaded LCP
+  image, text files without gzip/brotli, static files without a long cache, blocking scripts in `<head>`,
+  third-party hosts. `.onecommand/perf/report.md` lists them per page with the biggest files.
+- **Lighthouse scores** when `performance_budget.lighthouse` sets minimums (websites from tier pro, apps on
+  enterprise): Lighthouse runs on the first three pages with Playwright's Chromium; acceptance-tester adds
+  `lighthouse` as a devDependency. Checked against Lighthouse 13.7.
+- **`perf-gate.py defaults --tier --kind app|website`**: the budget spec-analyzer writes into every web spec. The
+  `website` blueprint carries it per tier. WordPress sites get the phone visit in `wp-gate.py` too.
+- **error-monitoring skill** (Phase 3, spec `monitoring`): the official Sentry SDK reporting to a self-hosted
+  GlitchTip (errors, uptime checks, e-mail alerts, data on the customer's server). Covers the Next.js wiring
+  (`instrumentation.ts`, `onRequestError`, client through a tunnel, no build telemetry), a `scrubEvent` that
+  removes cookies, auth headers, form bodies, e-mail addresses and IBANs, a health route with a token-protected
+  probe, `.env.example`, `deploy.sh` setting `SENTRY_RELEASE`, and `deploy/monitoring/` with GlitchTip's compose
+  file (secrets from `.env`) and a setup guide with uptime checks, alerts, retention and the privacy-policy sentence.
+- **`hooks/monitoring-check.py`**: `static` (gate step `monitoring`) checks the wiring; `probe` (stage `tour`)
+  starts the production build against a local stand-in for GlitchTip and requires the probe error, no event
+  for a wrong token, and no cookie or Authorization header in the event. Checked against `@sentry/node` 10.78.
+- Delivery report: "Performance (Handy)" with the page table and Lighthouse scores, "Monitoring" with the
+  go-live checklist.
+
+### Changed
+- `performance_budget` also takes `mobile`, `lighthouse`, `pages` and `max_pages`; the UI tour accepts them.
+- The gate's `tour` stage runs the phone visit even when the spec has no `demo` section.
+
 ## [1.18.0] — 2026-11-21
 
 Websites can show their product in 3D without getting slow.

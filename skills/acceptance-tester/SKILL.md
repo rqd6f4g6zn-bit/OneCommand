@@ -33,6 +33,9 @@ Use the project's package manager (lockfile decides: pnpm / yarn / bun / npm):
 
 ```bash
 grep -q '"@playwright/test"' package.json || npm install -D @playwright/test
+# The gate runs Lighthouse when the spec sets performance_budget.lighthouse (perf-gate.py):
+python3 -c "import json,sys; sys.exit(0 if (json.load(open('.onecommand-spec.json')).get('performance_budget') or {}).get('lighthouse') else 1)" \
+  && { grep -q '"lighthouse"' package.json || npm install -D lighthouse; }
 ```
 
 Then pin the version to the browsers this machine can actually launch:

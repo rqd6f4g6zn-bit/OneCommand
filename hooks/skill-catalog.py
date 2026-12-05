@@ -88,6 +88,7 @@ BUNDLED: dict[str, dict[str, Any]] = {
     "video-producer":          {"phases": [2, 3], "when": "web", "requires": "media.videos", "use": "cut and encode website videos (hero loop, films) with hooks/video.py when spec.media.videos is set"},
     "web-3d":                  {"phases": [2], "when": "web", "requires": "media.scenes", "use": "3D on websites: hero, product viewer with AR, configurator, scroll scene, 3D data (Three.js / React Three Fiber, model-viewer), checked by hooks/scene3d.py when spec.media.scenes is set"},
     "live-integrations":       {"phases": [3], "when": "web", "requires": "production_dependencies", "use": "real e-mail, OAuth, push for production_dependencies"},
+    "error-monitoring":        {"phases": [3], "when": "web", "requires": "monitoring", "use": "error reporting to a self-hosted GlitchTip: SDK, PII scrubbing, health route, probe, uptime checks, alerts (hooks/monitoring-check.py)"},
     "oc-marketing":            {"phases": [3], "when": "always", "use": "README, landing page, docs (via marketing-agent)"},
     "acceptance-tester":       {"phases": [4, 6], "when": "web", "use": "Playwright suite from acceptance_criteria"},
     "self-healer":             {"phases": [4, 6], "when": "always", "use": "fix gate failures, record learnings"},

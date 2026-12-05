@@ -155,7 +155,9 @@ def test_tour_is_skipped_without_demo_section(tmp_path):
     write_json(p / ".onecommand-spec.json", {"acceptance_criteria": []})
     assert gate(p, "--stage", "tour").returncode == 0
     assert result(p)["steps"] == [{"step": "tour", "status": "skipped", "exit_code": None, "duration_s": 0,
-                                   "log": None, "reason": "spec has no demo section"}]
+                                   "log": None, "reason": "spec has no demo section"},
+                                  {"step": "perf", "status": "skipped", "exit_code": None, "duration_s": 0,
+                                   "log": None, "reason": "spec has no performance_budget"}]
 
 
 def test_tour_needs_a_start_script(tmp_path):
@@ -163,6 +165,28 @@ def test_tour_needs_a_start_script(tmp_path):
     write_json(p / ".onecommand-spec.json", {"pages": ["/"], "demo": {"accounts": []}, "acceptance_criteria": []})
     assert gate(p, "--stage", "tour").returncode == 1
     assert "no start script" in (p / ".onecommand" / "gate" / "errors.txt").read_text()
+
+
+def test_perf_runs_without_demo_and_fails_without_start_script(tmp_path):
+    p = project(tmp_path)
+    write_json(p / ".onecommand-spec.json", {"pages": ["/"], "build_targets": ["web"],
+                                             "performance_budget": {"mobile": {"lcp_ms": 3000}}})
+    assert gate(p, "--stage", "tour").returncode == 1
+    steps = {s["step"]: s["status"] for s in result(p)["steps"]}
+    assert steps == {"tour": "skipped", "perf": "fail"}
+    assert "phone visit measures the production build" in (p / ".onecommand" / "gate" / "errors.txt").read_text()
+
+
+def test_monitoring_wiring_is_a_static_step(tmp_path):
+    p = project(tmp_path)
+    write_json(p / ".onecommand-spec.json", {"pages": ["/"], "build_targets": ["web"],
+                                             "monitoring": {"provider": "glitchtip"}})
+    out = gate(p, "--stage", "static")
+    assert out.returncode == 1
+    r = result(p)
+    assert r["failed_steps"] == ["monitoring"]
+    log = (p / ".onecommand" / "gate" / "monitoring.log").read_text()
+    assert "no Sentry-compatible SDK" in log and "no health route /api/health" in log
 
 
 def test_no_package_json_is_not_applicable(tmp_path):

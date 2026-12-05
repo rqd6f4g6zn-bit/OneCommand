@@ -205,6 +205,36 @@ python3 hooks/scene3d.py check --project-dir .               # every scene in me
 Games are a different build type (`game-engine-selector`, `threejs-builder`). The `web-3d` skill and
 `hooks/scene3d.py` are by GK DigitalStudio UG.
 
+## Fast on Phones
+
+Every web build gets a performance budget, and the gate measures it the way Google does: every page loaded
+on a phone (412×823, CPU four times slower, 150 ms, 1.6 Mbit/s, no cache). LCP, FCP, CLS, blocking time,
+JavaScript, CSS, fonts, images, total weight and requests must stay within `performance_budget.mobile`;
+Lighthouse scores within `performance_budget.lighthouse` (websites from tier pro). The report names the
+largest element, the biggest files and the fix for each problem: an image four times too large, a lazy hero
+image, a script that blocks the first paint, files without compression or cache headers, fonts from a
+third-party server.
+
+```bash
+python3 hooks/perf-gate.py defaults --tier pro --kind website   # the budget spec-analyzer writes
+python3 hooks/perf-gate.py run --project-dir .                  # phone visit → .onecommand/perf/report.md
+```
+
+## Error Monitoring
+
+Errors after go-live reach the team, not only the visitor. Every web build with a backend reports to a
+self-hosted [GlitchTip](https://glitchtip.com) (errors, uptime checks and e-mail alerts in one service, data on
+the customer's server) through the official Sentry SDK: the DSN only from the environment, no IP addresses,
+cookies or form data in the reports, a health route, and `deploy/monitoring/` with the compose file and a
+step-by-step setup. The gate proves it: it starts the production build against a local stand-in for
+GlitchTip, sends a test error through a token-protected probe and checks that it arrives without the
+visitor's cookie or login header.
+
+```bash
+python3 hooks/monitoring-check.py static --project-dir .   # wiring
+python3 hooks/monitoring-check.py probe --project-dir .    # test error through the production build
+```
+
 ## WordPress Websites
 
 Websites are built the way the customer wants. When the prompt does not say, OneCommand asks once: **custom

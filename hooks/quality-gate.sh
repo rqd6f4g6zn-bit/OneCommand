@@ -8,10 +8,13 @@
 #
 # Stages:
 #   static  install → audit → prisma generate → API contract → typecheck → lint → build → unit tests
+#           → monitoring (hooks/monitoring-check.py static, when the spec has a "monitoring" section)
 #   e2e     database prep → Playwright acceptance tests → acceptance report
 #   tour    demo seed → production server → every page as every demo login, screenshots
 #           (hooks/ui-tour.py; skipped when the spec has no "demo" section), then test calls for
-#           phone assistants (hooks/call-sim.py, when the spec has a "voice" section)
+#           phone assistants (hooks/call-sim.py, when the spec has a "voice" section), then the phone visit
+#           against spec.performance_budget (hooks/perf-gate.py: LCP, CLS, TBT, bytes per type, Lighthouse)
+#           and the error-monitoring probe (hooks/monitoring-check.py, when the spec has "monitoring")
 #   all     static, then e2e, then tour (each only runs when the previous one passed)
 #   (AI/ML projects — build_targets contain "ml" — are handed to hooks/ml-gate.py whatever the stage;
 #    WordPress sites — spec "wordpress" — to hooks/wp-gate.py with the same stage)
@@ -23,6 +26,7 @@
 #   acceptance.json  per-criterion verdict (e2e stage)
 #   acceptance.md    Markdown matrix for the delivery report (e2e stage)
 #   ../tour/         screenshots, report.md and review.md (tour stage)
+#   ../perf/         report.md and report.json of the phone visit (tour stage)
 #
 # Exit codes: 0 passed · 1 failed · 2 usage error · 3 not applicable (no package.json)
 #
@@ -50,7 +54,7 @@ STEP_TIMEOUT="${OC_GATE_STEP_TIMEOUT:-900}"   # seconds per step
 E2E_TIMEOUT="${OC_GATE_E2E_TIMEOUT:-1800}"     # seconds for the Playwright run
 
 usage() {
-  sed -n '2,34p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,39p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -444,6 +448,13 @@ stage_static() {
     CI=true run_step unit "$STEP_TIMEOUT" "${RUN[@]}" test || failed=1
   fi
 
+  # Error monitoring wired as the spec says: DSN only from the environment, no PII, probe, health route.
+  if spec_has monitoring; then
+    run_step monitoring 120 python3 "$SCRIPT_DIR/monitoring-check.py" static --project-dir "$PROJECT_DIR" \
+      --spec .onecommand-spec.json || failed=1
+    promote_warnings monitoring
+  fi
+
   return "$failed"
 }
 
@@ -630,10 +641,51 @@ PYEOF
 # for the review checklist (.onecommand/tour/review.md), server errors, lost sessions, missing
 # metric labels and "undefined"/"NaN" in the UI are blocking.
 stage_tour() {
-  if ! spec_has demo; then
+  local failed=0
+  if spec_has demo; then
+    tour_pages || failed=1
+  else
     skip_step tour "spec has no demo section"
+  fi
+  # Phone visit: Lighthouse's mobile profile against spec.performance_budget (hooks/perf-gate.py).
+  if [ "$failed" -eq 0 ] && spec_has performance_budget; then
+    perf_budget || failed=1
+  elif spec_has performance_budget; then
+    record perf skipped "" 0 "" "UI tour failed"
+  else
+    skip_step perf "spec has no performance_budget"
+  fi
+  [ "$failed" -eq 0 ] || return 1
+  # Error monitoring: a test error must arrive at the monitoring endpoint (hooks/monitoring-check.py).
+  if spec_has monitoring; then
+    run_step monitoring-probe "$STEP_TIMEOUT" python3 "$SCRIPT_DIR/monitoring-check.py" probe --project-dir "$PROJECT_DIR" \
+      --spec .onecommand-spec.json || { cat "$OUT_DIR/monitoring-probe.log"; return 1; }
+    cat "$OUT_DIR/monitoring-probe.log"
+  fi
+}
+
+perf_budget() {
+  if [ -z "$(pkg_script start)" ]; then
+    record perf fail "" 0 "" "no start script"
+    printf '===== perf =====\npackage.json has no start script — the phone visit measures the production build.\n\n' >> "$OUT_DIR/errors.txt"
+    return 1
+  fi
+  local rc
+  run_step perf "$E2E_TIMEOUT" python3 "$SCRIPT_DIR/perf-gate.py" run --project-dir "$PROJECT_DIR" \
+    --spec .onecommand-spec.json --out "$PROJECT_DIR/.onecommand/perf"
+  rc=$?
+  cat "$OUT_DIR/perf.log"
+  if [ "$rc" -eq 3 ]; then   # not a web app
+    sed -i.bak '$d' "$STEPS_FILE" && rm -f "$STEPS_FILE.bak"
+    skip_step perf "$(tail -1 "$OUT_DIR/perf.log" | sed 's/^\[perf\] //')"
     return 0
   fi
+  [ "$rc" -eq 0 ] || return 1
+  promote_warnings perf
+}
+
+# tour_pages — the UI tour itself, then test calls for phone assistants.
+tour_pages() {
   if [ -z "$(pkg_script start)" ]; then
     record tour fail "" 0 "" "no start script"
     printf '===== tour =====\npackage.json has no start script — the UI tour runs the production build.\n\n' >> "$OUT_DIR/errors.txt"

@@ -132,8 +132,12 @@ OC_ROOT="$HOME/.codex/skills/onecommand"   # install.sh syncs hooks/ here
 python3 "$OC_ROOT/hooks/acceptance-report.py" validate --spec .onecommand-spec.json
 python3 "$OC_ROOT/hooks/api-contract.py" validate --spec .onecommand-spec.json   # api_contract + metrics
 python3 "$OC_ROOT/hooks/ui-tour.py" validate --spec .onecommand-spec.json        # pages + demo logins
+python3 "$OC_ROOT/hooks/perf-gate.py" validate --spec .onecommand-spec.json       # performance_budget
+python3 "$OC_ROOT/hooks/monitoring-check.py" validate --spec .onecommand-spec.json # monitoring
 ```
-Exit 1 → fix the reported criteria / contract / demo section and validate again.
+Exit 1 → fix the reported criteria / contract / demo section and validate again. Every web build has
+`performance_budget` (`perf-gate.py defaults --tier pro --kind app|website`) and, with its own backend,
+`monitoring` (`spec-analyzer` → Performance budget and error monitoring); exit 3 means the section is missing.
 
 Special build types — check the spec and follow the matching skill as well:
 ```bash
@@ -269,6 +273,9 @@ volumes:
 ```
 
 3. Create `Dockerfile` with Next.js standalone output.
+4. With a `monitoring` section: follow the `error-monitoring` skill (Sentry-compatible SDK → self-hosted GlitchTip,
+   DSN from the environment, scrubbing, health route with probe, `deploy/monitoring/`) until
+   `python3 "$OC_ROOT/hooks/monitoring-check.py" static --project-dir .` exits 0.
 
 **Marketing:**
 - `README.md` — Quick Start, env vars table, deploy instructions, tech stack
@@ -304,6 +311,10 @@ broken layout, a screen that looks generated rather than designed), fix them, re
 design audit (system fonts, code values, contrast, broken row lines, short sidebar) lists measured
 findings under "Design audit" — they stay open until a re-run no longer finds them. Done when
 `python3 "$OC_ROOT/hooks/ui-tour.py" review-status` exits 0.
+
+The same stage then measures the phone visit (`performance_budget`: 412×823, CPU 4× slower, 1.6 Mbit/s, no cache;
+LCP, CLS, TBT, bytes per type, Lighthouse scores) and sends the monitoring probe (`monitoring`). Fix what
+`.onecommand/perf/report.md` names in the app; never raise a budget value in the spec.
 
 With a `voice` section, the same stage plays every test call plus four built-in calls:
 - small talk ("Hallo?") must be answered, not "nicht verstanden";

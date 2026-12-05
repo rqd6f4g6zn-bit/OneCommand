@@ -322,6 +322,9 @@ chmod +x scripts/backup.sh
 set -e
 TARGET="${1:-all}"
 COMPOSE="${COMPOSE_FILE:-docker-compose.yml}"
+# Error reports are tagged with the deployed version (error-monitoring skill).
+export SENTRY_RELEASE="${SENTRY_RELEASE:-$(git rev-parse --short HEAD 2>/dev/null || date +%Y%m%d%H%M)}"
+export NEXT_PUBLIC_SENTRY_RELEASE="$SENTRY_RELEASE"
 
 deploy_db() {
   echo "→ DB migrations"
@@ -421,7 +424,9 @@ This project ships with a USC Profi-Standard ops setup:
 - Located at `/var/backups/$PROJECT/`
 
 ### Monitoring
-- Health endpoint: `/api/health`
+- Health endpoint: `/api/health` (spec `monitoring.health_path`; the `error-monitoring` skill wrote it in Phase 3)
+- Error reports and uptime checks: GlitchTip — `deploy/monitoring/README.md`
+- `deploy.sh` exports `SENTRY_RELEASE=$(git rev-parse --short HEAD)` before the build
 - Watchdog logs: `/var/log/$PROJECT-watchdog.log`
 - Backup logs: `/var/log/$PROJECT-backup.log`
 ````
