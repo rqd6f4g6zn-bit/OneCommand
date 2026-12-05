@@ -47,7 +47,7 @@ SPEC = {
 }
 
 
-def project(tmp_path: Path, **spec_changes) -> Path:
+def project(tmp_path: Path, kitchen_sees_same_screen: bool = True, **spec_changes) -> Path:
     p = tmp_path / "app"
     write_json(p / ".onecommand-spec.json", {**SPEC, **spec_changes})
     tour = p / ".onecommand" / "tour"
@@ -58,7 +58,8 @@ def project(tmp_path: Path, **spec_changes) -> Path:
                                                ("kitchen@demo.example", "kitchen", "/kitchen"),
                                                ("kitchen@demo.example", "kitchen", "/kitchen/bar")]):
         name = f"{i:03d}-shot.png"
-        png(tour / name, 288, 400, (40 * i % 255, 120, 200))
+        shade = 3 if (i == 4 and kitchen_sees_same_screen) else i          # /kitchen: same screen as the admin's
+        png(tour / name, 288, 400, (40 * shade % 255, 120, 200))
         visits.append({"account": account, "role": role, "viewport": "desktop", "path": path, "status": 200, "screenshot": name})
     visits.append({"account": "admin@demo.example", "role": "admin", "viewport": "mobile", "path": "/dashboard",
                    "status": 200, "screenshot": "000-shot.png"})
@@ -168,3 +169,41 @@ def test_no_tour_and_non_web_builds(tmp_path):
     assert r.returncode == 1 and "run quality-gate.sh --stage tour first" in r.stdout
     write_json(p / ".onecommand-spec.json", {**SPEC, "app_type": "game"})
     assert hand("all", "--project-dir", str(p)).returncode == 3
+
+
+def test_a_shared_route_that_looks_different_for_another_role_is_kept(tmp_path):
+    p = project(tmp_path, kitchen_sees_same_screen=False)
+    hand("manual", "--project-dir", str(p))
+    html = (p / ".onecommand/handover/bedienhandbuch.html").read_text()
+    kitchen = html.split("<h2>Bildschirme für Küche / Bar")[1]
+    assert 'class="path">/kitchen<' in kitchen and html.count('class="screen"') == 6
+
+
+def test_check_requires_a_video_newer_than_the_tour(tmp_path):
+    p = project(tmp_path)
+    out = p / ".onecommand/handover"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "bedienhandbuch.pdf").write_bytes(b"%PDF-1.7\n" + b"0" * 2000)
+    (out / "rundgang.mp4").write_bytes(b"0" * 2000)
+    hand("checklist", "--project-dir", str(p))
+    report = p / ".onecommand/tour/report.json"
+    later = (out / "rundgang.mp4").stat().st_mtime + 60
+    os.utime(report, (later, later))
+    os.utime(out / "bedienhandbuch.pdf", (later + 1, later + 1))
+    r = hand("check", "--project-dir", str(p))
+    assert r.returncode == 1 and "rundgang.mp4 is older than the latest UI tour" in r.stdout, r.stdout
+
+
+@pytest.mark.parametrize("changes,code,needle", [
+    ({"ui_language": "fr"}, 1, "set handover.language to \"de\" or \"en\""),
+    ({"ui_language": "fr", "handover": {"language": "it"}}, 1, "handover.language 'it' is not supported"),
+    ({"ui_language": "fr", "handover": {"language": "en"}}, 0, ""),
+    ({"ui_language": "de-AT"}, 0, ""),
+])
+def test_handover_language_for_apps_in_other_languages(tmp_path, changes, code, needle):
+    p = project(tmp_path, **changes)
+    r = hand("checklist", "--project-dir", str(p))
+    assert r.returncode == code and needle in r.stdout, r.stdout
+    if code == 0:
+        name = "go-live-checklist.md" if changes.get("handover", {}).get("language") == "en" else "livegang-checkliste.md"
+        assert (p / ".onecommand/handover" / name).exists()

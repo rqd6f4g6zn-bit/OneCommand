@@ -256,3 +256,127 @@ def test_untranslated_page_is_detected_from_visible_words():
     assert "page not translated" in mod.untranslated(shots, "de")[0]
     shots[1]["text"] = "We build made-to-measure furniture in our Hamburg workshop oak walnut ash tables shelves wardrobes beds kitchens advice appointment request"
     assert mod.untranslated(shots, "de") == []
+
+
+# ─── Codex review: quoting, locale tags, hosts, switch click, file names ────────
+
+def load_mod():
+    import importlib.util
+    from conftest import HOOKS
+    s = importlib.util.spec_from_file_location("i18n", HOOKS / "i18n-check.py")
+    mod = importlib.util.module_from_spec(s)
+    s.loader.exec_module(mod)
+    return mod
+
+
+def test_single_quoted_attributes_are_hard_coded_text_too(tmp_path):
+    page = CLEAN_PAGE.replace("<span>·</span>", "<input placeholder='Ihr Name' />\n      <img alt=\"Don't panic\" />")
+    p = project(tmp_path, DE, EN, {"src/app/page.tsx": page})
+    r = i18n("static", "--project-dir", str(p))
+    assert r.returncode == 1
+    assert 'placeholder="Ihr Name"' in r.stdout and 'alt="Don\'t panic"' in r.stdout, r.stdout
+
+
+def test_static_fails_for_the_i18n_feature_without_locales(tmp_path):
+    write_json(tmp_path / ".onecommand-spec.json", {"features": ["i18n"], "pages": ["/"]})
+    r = i18n("static", "--project-dir", str(tmp_path))
+    assert r.returncode == 1 and "without spec.locales" in r.stdout
+
+
+def test_full_locale_tags_are_compared_before_the_language():
+    mod = load_mod()
+    assert mod.match_lang("en-GB", ["de", "en-GB", "en"]) == "en-GB"
+    assert mod.match_lang("en-gb", ["de", "en"]) == "en"            # regional variant of a bare language
+    assert mod.match_lang("en", ["de", "en-GB"]) is None             # 'en' is not British English
+    assert mod.match_lang("en-US", ["de", "en-GB"]) is None
+    assert not mod.same_lang("en-US", "en-GB") and mod.same_lang("de-DE", "de")
+
+
+def test_hreflang_on_another_host_is_reported(tmp_path):
+    spec(tmp_path)
+    routes: dict[str, str] = {}
+    server, base = serve(routes)
+    try:
+        routes.update(site(base))
+        routes["/"] = page_html("de", "/", "/en", "https://www.example.com")
+        r = i18n("live", "--project-dir", str(tmp_path), "--base-url", base, "--no-screenshots")
+        assert r.returncode == 1
+        assert "/ (de): hreflang 'en' points to host www.example.com" in r.stdout, r.stdout
+    finally:
+        server.shutdown()
+
+
+def cookie_site(working_switch: bool):
+    """A cookie-routed site: same URL for every language, the switch is a button that sets the cookie."""
+    texts = {"de": ("Möbel nach Maß", "Startseite"), "en": ("Made-to-measure furniture", "Home")}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            lang = "en" if "NEXT_LOCALE=en" in (self.headers.get("Cookie") or "") else "de"
+            other = "de" if lang == "en" else "en"
+            action = f"document.cookie='NEXT_LOCALE={other};path=/';location.reload()" if working_switch else ""
+            body = (f'<!doctype html><html lang="{lang}"><head><title>{texts[lang][1]}</title></head><body>'
+                    f'<button data-locale="{other}" onclick="{action}">{other.upper()}</button>'
+                    f'<h1>{texts[lang][0]}</h1></body></html>')
+            self.send_response(200 if self.path in ("/", "/leistungen", "/team-preise", "/team/preise") else 404)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(body.encode())
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_address[1]}"
+
+
+def playwright_modules() -> Path | None:
+    import os
+    import shutil
+    from conftest import HOOKS
+    if shutil.which("node") is None:
+        return None
+    for candidate in (os.environ.get("OC_PLAYWRIGHT_PROJECT"), str(HOOKS.parent), "/opt/node-tools"):
+        if candidate and any((Path(candidate) / "node_modules" / m / "package.json").exists()
+                             for m in ("@playwright/test", "playwright")):
+            return Path(candidate) / "node_modules"
+    return None
+
+
+@pytest.mark.parametrize("working", [True, False])
+def test_language_switch_is_clicked_and_must_change_the_language(tmp_path, working):
+    modules = playwright_modules()
+    if modules is None:
+        pytest.skip("Playwright (OC_PLAYWRIGHT_PROJECT) not available")
+    spec(tmp_path, locales={"default": "de", "supported": ["de", "en"], "routing": "cookie"},
+         pages=["/", "/team-preise", "/team/preise"])
+    (tmp_path / "node_modules").symlink_to(modules)
+    server, base = cookie_site(working)
+    try:
+        r = i18n("live", "--project-dir", str(tmp_path), "--base-url", base)
+        report = json.loads((tmp_path / ".onecommand/i18n/report.json").read_text())
+        switches = {(s["from"], s["to"]): s for s in report["switches"]}
+        assert set(switches) == {("de", "en"), ("en", "de")}
+        if working:
+            assert r.returncode == 0, r.stdout
+            assert all(s["ok"] for s in switches.values())
+        else:
+            assert r.returncode == 1
+            assert "language switch / (de → en): after the click <html lang=\"de\">" in r.stdout, r.stdout
+        names = [s["screenshot"] for s in report["screenshots"]]
+        assert len(names) == len(set(names))                         # no two pages share a file name
+        assert "de--desktop--02-team-preise.png" in names and "de--desktop--03-team-preise.png" in names
+    finally:
+        server.shutdown()
+
+
+def test_cookie_routing_without_playwright_says_the_switch_is_unverified(tmp_path):
+    spec(tmp_path, locales={"default": "de", "supported": ["de", "en"], "routing": "cookie"})
+    server, base = cookie_site(True)
+    try:
+        r = i18n("live", "--project-dir", str(tmp_path), "--base-url", base)
+        assert r.returncode == 1
+        assert "no language-switch click test" in r.stdout and "cookie routing" in r.stdout, r.stdout
+    finally:
+        server.shutdown()

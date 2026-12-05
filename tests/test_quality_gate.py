@@ -125,6 +125,15 @@ def test_i18n_step_fails_on_a_missing_translation_and_passes_when_complete(tmp_p
     assert next(s for s in result(p)["steps"] if s["step"] == "i18n")["status"] == "pass"
 
 
+def test_i18n_feature_without_locales_fails_the_static_gate(tmp_path):
+    p = project(tmp_path)
+    write_json(p / ".onecommand-spec.json", {"project_name": "t", "acceptance_criteria": [],
+                                             "features": [{"name": "i18n"}]})
+    out = gate(p, "--stage", "static")
+    assert out.returncode == 1 and result(p)["failed_steps"] == ["i18n"]
+    assert "without spec.locales" in (p / ".onecommand" / "gate" / "errors.txt").read_text()
+
+
 # ─── API contract step ────────────────────────────────────────────────────────
 
 CONTRACT = {"types_file": "src/api-contract.ts", "types": {"Note": {"id": "number", "title": "string"}},

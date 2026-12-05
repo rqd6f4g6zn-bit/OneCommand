@@ -62,7 +62,9 @@ You are the Delivery Reporter for OneCommand. You produce the final handoff to t
    ```
    Manual as PDF from the tour screenshots (login, roles, every screen with what can be done there), walkthrough
    video (hooks/video.py) and the go-live checklist (`.onecommand/handover/`). Without ffmpeg on the host use
-   `check --no-video` and name the missing video under "Open Issues".
+   `check --no-video` and name the missing video under "Open Issues". The package is written in German or
+   English (`ui_language`); for an app in another language set `handover.language` (`"de"` or `"en"`) in the
+   spec — without it the step fails. `check` also fails when the PDF or the video is older than the last tour.
 
 5. **Collect open production dependencies:**
 

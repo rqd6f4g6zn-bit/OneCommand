@@ -37,6 +37,7 @@ Exit codes: 0 ok · 1 failed / incomplete · 2 usage error · 3 not applicable (
 from __future__ import annotations
 
 import argparse
+import hashlib
 import html
 import importlib.util
 import json
@@ -136,8 +137,25 @@ def load_json(path: Path, what: str) -> Any:
         raise SystemExit(f"[handover] {what} is not valid JSON ({path}): {exc}") from None
 
 
-def lang_of(spec: dict[str, Any]) -> str:
-    return "de" if str(spec.get("ui_language", "de")).lower().startswith("de") else "en"
+HANDOVER_LANGS = ("de", "en")
+
+
+def lang_of(spec: dict[str, Any]) -> tuple[str, str | None]:
+    """Language of the handover package and an error when it cannot be decided. The package is written in
+    German or English; an app in another language must say which of the two its customer reads."""
+    handover = spec.get("handover") if isinstance(spec.get("handover"), dict) else {}
+    chosen = str(handover.get("language") or "").lower()
+    if chosen:
+        if chosen in HANDOVER_LANGS:
+            return chosen, None
+        return "en", (f"handover.language '{chosen}' is not supported — the handover package is written in "
+                      f"{' or '.join(HANDOVER_LANGS)}")
+    ui = str(spec.get("ui_language") or "de").lower()
+    base = ui.split("-")[0].split("_")[0]
+    if base in HANDOVER_LANGS:
+        return base, None
+    return "en", (f"ui_language '{ui}' — the handover package is written in {' or '.join(HANDOVER_LANGS)}; set "
+                  f"handover.language to \"de\" or \"en\" in the spec so the customer gets a manual they can read")
 
 
 def import_hook(name: str, file: str):
@@ -158,7 +176,7 @@ class Context:
         self.spec: dict[str, Any] = spec
         self.tour_dir = Path(tour_arg).resolve() if tour_arg else project / ".onecommand" / "tour"
         self.out = Path(out_arg).resolve() if out_arg else project / ".onecommand" / "handover"
-        self.lang = lang_of(spec)
+        self.lang, self.lang_error = lang_of(spec)
         self.t = TEXT[self.lang]
         self.report = load_json(self.tour_dir / "report.json", "tour report") or {}
         self.handover = spec.get("handover") if isinstance(spec.get("handover"), dict) else {}
@@ -215,9 +233,13 @@ def role_names(spec: dict[str, Any]) -> dict[str, str]:
     return {str(r.get("id")): str(r.get("name") or r.get("id")) for r in spec.get("roles") or [] if isinstance(r, dict)}
 
 
+def file_hash(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def screens(ctx: Context) -> list[dict[str, Any]]:
     """Desktop screenshots in manual order: anonymous pages, the first account's pages, then each other role's
-    own pages (those the first account did not see) — every image exists on disk."""
+    own pages and the shared pages that look different for them — every image exists on disk."""
     visits = [v for v in ctx.report.get("visits") or [] if v.get("screenshot") and v.get("viewport") == "desktop"
               and (ctx.tour_dir / v["screenshot"]).exists() and (v.get("status") in (None, 200))]
     if not visits:
@@ -228,13 +250,19 @@ def screens(ctx: Context) -> list[dict[str, Any]]:
     rnames = role_names(ctx.spec)
     accounts = [v.get("account") for v in visits if v.get("account")]
     first = accounts[0] if accounts else None
-    seen_first = {v.get("pattern") or v["path"] for v in visits if v.get("account") == first}
+    # A shared route is shown once — unless another role sees a different screen there (other menu, other
+    # data, fewer buttons): then its screenshot goes into that role's chapter too.
+    first_hashes: dict[str, set[str]] = {}
+    for v in visits:
+        if v.get("account") == first:
+            first_hashes.setdefault(v.get("pattern") or v["path"], set()).add(file_hash(ctx.tour_dir / v["screenshot"]))
     ordered: list[dict[str, Any]] = []
     seen_keys: set[tuple[str | None, str]] = set()
     for v in visits:
         page = v.get("pattern") or v["path"]
         account = v.get("account")
-        if account and account != first and page in seen_first:
+        if account and account != first and page in first_hashes \
+                and file_hash(ctx.tour_dir / v["screenshot"]) in first_hashes[page]:
             continue
         key = (v.get("role") or account, page)
         if key in seen_keys:
@@ -586,6 +614,9 @@ def run_parts(args: argparse.Namespace, parts: list[str]) -> int:
     if not applicable(ctx):
         log("not a web build — no handover package (games and OS builds deliver through their agents)")
         return 3
+    if ctx.lang_error:
+        print(f"  ✗ {ctx.lang_error}")
+        return 1
     builders = {"manual": build_manual, "video": build_video, "checklist": build_checklist}
     results: dict[str, tuple[bool, str]] = {}
     for part in parts:
@@ -606,6 +637,9 @@ def cmd_check(args: argparse.Namespace) -> int:
     if not applicable(ctx):
         log("not a web build — not applicable")
         return 3
+    if ctx.lang_error:
+        print(f"  ✗ {ctx.lang_error}")
+        return 1
     problems: list[str] = []
     pdf = ctx.file("manual_file", "pdf")
     if not pdf.exists() or pdf.stat().st_size < 1000:
@@ -617,6 +651,8 @@ def cmd_check(args: argparse.Namespace) -> int:
         pass
     elif not video.exists():
         problems.append(f"{video.name} missing — handover.py video")
+    elif (ctx.tour_dir / "report.json").exists() and video.stat().st_mtime < (ctx.tour_dir / "report.json").stat().st_mtime:
+        problems.append(f"{video.name} is older than the latest UI tour — rebuild it (handover.py video)")
     else:
         with tempfile.TemporaryDirectory(prefix="oc-handover-check-") as tmp:
             # video.py check reads videos.json next to the files

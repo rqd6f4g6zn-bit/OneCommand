@@ -70,7 +70,7 @@ SKIP_PARTS = {"node_modules", ".next", "dist", "build", "out", ".onecommand", "_
 SKIP_FILE = re.compile(r"\.(test|spec|stories)\.[jt]sx$")
 # JSX text between a tag end and the next tag start; code (calls, assignments, blocks, logic) is excluded.
 JSX_TEXT = re.compile(r"(?<=[\"'\w}/])>([^<>{}();=`&|]*?)</?[A-Za-z]", re.S)
-ATTR_TEXT = re.compile(r"\b(placeholder|title|alt|aria-label|label)=\"([^\"{}]*)\"")
+ATTR_TEXT = re.compile(r"\b(placeholder|title|alt|aria-label|label)=(?:\"([^\"{}]*)\"|'([^'{}]*)')")
 WORD = re.compile(r"[A-Za-zÄÖÜäöüßÀ-ÿ]{2,}")
 PLACEHOLDER = re.compile(r"\{\s*([A-Za-z_][\w.]*)\s*(?:,[^{}]*(?:\{[^{}]*\}[^{}]*)*)?\}")
 DESKTOP = {"width": 1440, "height": 900}
@@ -330,8 +330,9 @@ def hardcoded_texts(project: Path, loc: dict[str, Any], project_name: str) -> li
             if is_ui_text(text, same_ok):
                 hits.append((line_of(m.start(1) + len(m.group(1)) - len(m.group(1).lstrip())), text))
         for m in ATTR_TEXT.finditer(content):
-            if is_ui_text(m.group(2), same_ok):
-                hits.append((line_of(m.start()), f'{m.group(1)}="{m.group(2)}"'))
+            value = m.group(2) if m.group(2) is not None else m.group(3)
+            if is_ui_text(value, same_ok):
+                hits.append((line_of(m.start()), f'{m.group(1)}="{value}"'))
         for line_no, text in hits:
             context = " ".join(lines[max(0, line_no - 2):line_no])
             if "i18n-ignore" in context:
@@ -343,15 +344,15 @@ def hardcoded_texts(project: Path, loc: dict[str, Any], project_name: str) -> li
 def cmd_static(args: argparse.Namespace) -> int:
     project = Path(args.project_dir).resolve()
     spec = load_spec(spec_path(project, args.spec))
-    if spec.get("locales") is None:
-        log("spec has no locales — not applicable")
-        return 3
     errors = validate(spec)
     if errors:
         for e in errors:
             print(f"  ✗ {e}")
         log("fix spec.locales first (i18n-check.py validate)")
         return 1
+    if spec.get("locales") is None:
+        log("spec has no locales — not applicable")
+        return 3
     loc = spec["locales"]
     name = str(spec.get("project_name") or "")
     cat_errors, warnings, stats = check_catalogs(project, loc, name)
@@ -408,12 +409,16 @@ def live_pages(spec: dict[str, Any], tour) -> list[str]:
     return result or ["/"]
 
 
+SWITCH_ATTRS = ("hreflang", "lang", "data-locale", "data-lang")
+
+
 class HeadParser(html.parser.HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.lang: str | None = None
         self.alternates: dict[str, str] = {}
         self.anchors: list[dict[str, str]] = []
+        self.buttons: list[dict[str, str]] = []
         self.title = ""
         self._in_title = False
 
@@ -425,6 +430,8 @@ class HeadParser(html.parser.HTMLParser):
             self.alternates[a["hreflang"]] = a.get("href", "")
         elif tag == "a" and a.get("href"):
             self.anchors.append(a)
+        elif tag in ("button", "option"):
+            self.buttons.append(a)
         elif tag == "title":
             self._in_title = True
 
@@ -450,8 +457,36 @@ def fetch(url: str, cookie: str | None = None, timeout: int = 20) -> tuple[int, 
         return 0, url, str(exc)
 
 
+def match_lang(tag: str | None, langs: list[str]) -> str | None:
+    """The supported language a tag stands for: the full tag first (en-GB → en-GB), the bare language only
+    as a fallback (en-GB → en when only 'en' is supported). 'en' never stands for 'en-GB'."""
+    if not tag:
+        return None
+    t = tag.strip().lower()
+    for lang in langs:
+        if lang.lower() == t:
+            return lang
+    for lang in langs:
+        if "-" not in lang and lang.lower() == t.split("-")[0]:
+            return lang
+    return None
+
+
 def same_lang(a: str | None, b: str) -> bool:
-    return bool(a) and a.lower().split("-")[0] == b.lower().split("-")[0]
+    """True when tag a is language b (exact, or a regional variant of a bare b)."""
+    return match_lang(a, [b]) == b
+
+
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
+
+
+def host_of(url: str) -> str:
+    """host[:port] of a URL; the loopback names count as one host."""
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if host in LOCAL_HOSTS or host == "::1":
+        host = "localhost"
+    return f"{host}:{parsed.port}" if parsed.port else host
 
 
 def path_of(href: str, base_url: str) -> str:
@@ -487,7 +522,7 @@ def check_page(loc: dict[str, Any], base_url: str, page: str, fetcher=fetch) -> 
         if routing == "prefix":
             if path_of(final, base_url) != path_of(url, base_url):
                 findings.append(f"{expected[lang]} ({lang}) redirected to {path_of(final, base_url)}")
-            missing = [l for l in langs if not any(same_lang(h, l) for h in parser.alternates)]
+            missing = [l for l in langs if not any(match_lang(h, langs) == l for h in parser.alternates)]
             if missing:
                 findings.append(f"{expected[lang]} ({lang}): no <link rel=\"alternate\" hreflang> for {', '.join(missing)}")
             if "x-default" not in parser.alternates:
@@ -496,24 +531,31 @@ def check_page(loc: dict[str, Any], base_url: str, page: str, fetcher=fetch) -> 
                 if not re.match(r"^https?://", href):
                     findings.append(f"{expected[lang]} ({lang}): hreflang '{h}' href \"{href}\" is not an absolute URL")
                     continue
-                target = next((l for l in langs if same_lang(h, l)), None)
+                host = host_of(href)
+                if host != host_of(base_url):
+                    findings.append(f"{expected[lang]} ({lang}): hreflang '{h}' points to host {host}, expected "
+                                    f"{host_of(base_url)} — build hreflang from the site URL (SITE_URL), not a fixed domain")
+                    continue
+                target = match_lang(h, langs)
                 if target and path_of(href, base_url) != path_of(expected[target], base_url):
                     findings.append(f"{expected[lang]} ({lang}): hreflang '{h}' points to {path_of(href, base_url)}, "
                                     f"expected {expected[target]}")
                 if target and target not in alternate_status:
-                    local = base_url + path_of(href, base_url)
-                    alternate_status[target] = fetcher(local, None)[0]
+                    alternate_status[target] = fetcher(href, None)[0]
         # Language switch: a link to this page in every other language.
         for other in langs:
             if other == lang:
                 continue
             switch = [a for a in parser.anchors
-                      if any(same_lang(a.get(k), other) for k in ("hreflang", "lang", "data-locale", "data-lang"))]
+                      if any(match_lang(a.get(k), langs) == other for k in SWITCH_ATTRS)]
+            if not switch and routing == "cookie":
+                switch = [b for b in parser.buttons
+                          if any(match_lang(b.get(k), langs) == other for k in SWITCH_ATTRS + ("value",))]
             if not switch:
                 findings.append(f"{expected[lang]} ({lang}): no language switch to '{other}' "
                                 f"(a link with hreflang=\"{other}\", lang or data-locale)")
                 continue
-            if routing == "prefix" and not any(path_of(a["href"], base_url) == path_of(expected[other], base_url) for a in switch):
+            if routing == "prefix" and not any(path_of(a.get("href", ""), base_url) == path_of(expected[other], base_url) for a in switch):
                 got = ", ".join(sorted({path_of(a['href'], base_url) for a in switch}))
                 findings.append(f"{expected[lang]} ({lang}): language switch to '{other}' leads to {got}, "
                                 f"expected the same page {expected[other]}")
@@ -533,7 +575,58 @@ const cfg = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 let chromium;
 try { ({ chromium } = await import('@playwright/test')); } catch { ({ chromium } = await import('playwright')); }
 const browser = await chromium.launch();
-const out = { shots: [] };
+const out = { shots: [], switches: [] };
+// Same rule as match_lang() in i18n-check.py: full tag first, bare language as a fallback.
+const matchLang = (tag, langs) => {
+  if (!tag) return null;
+  const t = tag.trim().toLowerCase();
+  return langs.find((l) => l.toLowerCase() === t)
+    || langs.find((l) => !l.includes('-') && l.toLowerCase() === t.split('-')[0]) || null;
+};
+const ATTRS = ['hreflang', 'lang', 'data-locale', 'data-lang'];
+const SWITCH_SEL = ATTRS.map((a) => `a[${a}],button[${a}]`).join(',');
+// Click the language switch on the first page and check that the page really changed language.
+async function trySwitch(ctx, from, to) {
+  const rec = { from, to, path: cfg.pages[0] };
+  const page = await ctx.newPage();
+  try {
+    await page.goto(cfg.base_url + cfg.urls[from][cfg.pages[0]], { waitUntil: 'networkidle', timeout: cfg.nav_timeout_ms });
+    const handles = await page.$$(SWITCH_SEL);
+    let target = null;
+    for (const h of handles) {
+      const vals = await h.evaluate((el, attrs) => attrs.map((a) => el.getAttribute(a)), ATTRS);
+      if (vals.some((v) => matchLang(v, cfg.langs) === to) && await h.isVisible()) { target = h; break; }
+    }
+    if (!target) {
+      // A collapsed switch (menu) — open the first visible element named like a language menu.
+      const menu = page.locator('[aria-haspopup], [data-language-menu], [aria-label*="anguage" i], [aria-label*="Sprache" i]').first();
+      if (await menu.count() && await menu.isVisible()) {
+        await menu.click();
+        await page.waitForTimeout(300);
+        for (const h of await page.$$(SWITCH_SEL)) {
+          const vals = await h.evaluate((el, attrs) => attrs.map((a) => el.getAttribute(a)), ATTRS);
+          if (vals.some((v) => matchLang(v, cfg.langs) === to) && await h.isVisible()) { target = h; break; }
+        }
+      }
+    }
+    if (!target) { rec.error = 'no visible language switch element'; return rec; }
+    await Promise.all([
+      page.waitForLoadState('networkidle', { timeout: cfg.nav_timeout_ms }).catch(() => {}),
+      target.click(),
+    ]);
+    await page.waitForFunction((args) => {
+      const l = (document.documentElement.lang || '').toLowerCase();
+      return l && l !== args.before;
+    }, { before: from.toLowerCase() }, { timeout: 5000 }).catch(() => {});
+    await page.waitForLoadState('networkidle', { timeout: cfg.nav_timeout_ms }).catch(() => {});
+    await page.waitForTimeout(300);
+    rec.lang_after = await page.evaluate(() => document.documentElement.lang || '');
+    rec.url_after = page.url();
+    rec.ok = matchLang(rec.lang_after, cfg.langs) === to;
+  } catch (e) { rec.error = String(e).slice(0, 300); }
+  finally { await page.close(); }
+  return rec;
+}
 try {
   for (const lang of cfg.langs) {
     for (const vp of [['desktop', cfg.desktop], ['mobile', cfg.mobile]]) {
@@ -541,9 +634,10 @@ try {
       if (cfg.cookie) await ctx.addCookies([{ name: cfg.cookie, value: lang, url: cfg.base_url }]);
       const page = await ctx.newPage();
       const targets = vp[0] === 'desktop' ? cfg.pages : cfg.pages.slice(0, 1);
-      for (const p of targets) {
+      for (const [i, p] of targets.entries()) {
         const url = cfg.base_url + cfg.urls[lang][p];
-        const file = `${lang}--${vp[0]}--${(p.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'start')}.png`;
+        const slug = p.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'start';
+        const file = `${lang}--${vp[0]}--${String(i + 1).padStart(2, '0')}-${slug}.png`;
         const rec = { lang, viewport: vp[0], path: p, url, screenshot: file };
         try {
           const resp = await page.goto(url, { waitUntil: 'networkidle', timeout: cfg.nav_timeout_ms });
@@ -555,6 +649,9 @@ try {
         } catch (e) { rec.error = String(e).slice(0, 300); }
         out.shots.push(rec);
       }
+      if (vp[0] === 'desktop') {
+        for (const other of cfg.langs) if (other !== lang) out.switches.push(await trySwitch(ctx, lang, other));
+      }
       await ctx.close();
     }
   }
@@ -563,6 +660,19 @@ try {
   fs.writeFileSync(path.join(cfg.out_dir, 'shots.json'), JSON.stringify(out, null, 2));
 }
 """
+
+
+def switch_findings(switches: list[dict[str, Any]]) -> list[str]:
+    """The click test of the language switch: after a click the page must be in the chosen language."""
+    findings = []
+    for sw in switches:
+        where = f"{sw.get('path', '/')} ({sw['from']} → {sw['to']})"
+        if sw.get("error"):
+            findings.append(f"language switch {where}: {sw['error']}")
+        elif not sw.get("ok"):
+            findings.append(f"language switch {where}: after the click <html lang=\"{sw.get('lang_after', '')}\"> "
+                            f"at {sw.get('url_after', '?')} — the switch does not change the language")
+    return findings
 
 
 def word_set(text: str) -> set[str]:
@@ -624,6 +734,7 @@ def cmd_live(args: argparse.Namespace) -> int:
     base_url = (args.base_url or "").rstrip("/")
     findings: list[str] = []
     shots: list[dict[str, Any]] = []
+    switches: list[dict[str, Any]] = []
     try:
         if not base_url:
             if not (project / "package.json").exists():
@@ -641,10 +752,13 @@ def cmd_live(args: argparse.Namespace) -> int:
         for page in pages:
             page_findings, _ = check_page(loc, base_url, page)
             findings += page_findings
+        cookie_note = (" — with cookie routing the language switch can only be verified by clicking it"
+                       if loc.get("routing") == "cookie" else "")
         if args.no_screenshots:
-            log("screenshots skipped (--no-screenshots)")
+            log("screenshots and the language-switch click test skipped (--no-screenshots)" + cookie_note)
         elif not tour.has_playwright(project) or not shutil.which("node"):
-            findings.append("no screenshots per language — Playwright or node missing in the project")
+            findings.append("no screenshots per language and no language-switch click test — Playwright or node "
+                            "missing in the project" + cookie_note)
         else:
             cfg = {"base_url": base_url, "out_dir": str(out_dir), "langs": loc["supported"], "pages": pages,
                    "urls": {lang: {p: localized_path(loc, lang, p) for p in pages} for lang in loc["supported"]},
@@ -662,7 +776,10 @@ def cmd_live(args: argparse.Namespace) -> int:
             if proc.returncode != 0 or not (out_dir / "shots.json").exists():
                 print(f"  ✗ screenshot run crashed (exit {proc.returncode}): {(proc.stderr or proc.stdout).strip()[-1200:]}")
                 return 1
-            shots = json.loads((out_dir / "shots.json").read_text(encoding="utf-8")).get("shots", [])
+            shot_data = json.loads((out_dir / "shots.json").read_text(encoding="utf-8"))
+            shots = shot_data.get("shots", [])
+            switches = shot_data.get("switches", [])
+            findings += switch_findings(switches)
             for s in shots:
                 if s.get("error"):
                     findings.append(f"{s['url']} ({s['lang']}, {s['viewport']}): {s['error']}")
@@ -675,7 +792,7 @@ def cmd_live(args: argparse.Namespace) -> int:
 
     report = {"version": 1, "finished_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
               "base_url": base_url, "languages": loc["supported"], "pages": pages, "passed": not findings,
-              "findings": findings,
+              "findings": findings, "switches": switches,
               "screenshots": [{k: v for k, v in s.items() if k != "text"} for s in shots]}
     (out_dir / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     write_review(out_dir, spec, shots, findings)

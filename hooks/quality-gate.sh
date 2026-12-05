@@ -205,6 +205,13 @@ spec_has() {
   [ -f .onecommand-spec.json ] && python3 -c 'import json,sys; sys.exit(0 if json.load(open(".onecommand-spec.json")).get(sys.argv[1]) is not None else 1)' "$1" 2>/dev/null
 }
 
+# spec_feature <name> — true when .onecommand-spec.json lists the feature (string or {"name": …}).
+spec_feature() {
+  [ -f .onecommand-spec.json ] && python3 -c 'import json,sys
+f = json.load(open(".onecommand-spec.json")).get("features") or []
+sys.exit(0 if sys.argv[1] in [str(x.get("name", x)) if isinstance(x, dict) else str(x) for x in f] else 1)' "$1" 2>/dev/null
+}
+
 # pkg_script <name> — prints the script body from package.json, empty if missing.
 pkg_script() {
   python3 - "$1" << 'PYEOF'
@@ -414,7 +421,8 @@ stage_static() {
   fi
 
   # 2c. Languages (spec.locales) — every catalog complete, nothing untranslated, no hard-coded UI text.
-  if spec_has locales; then
+  # A spec with the feature "i18n" but no locales fails here instead of skipping the language checks.
+  if spec_has locales || spec_feature i18n; then
     run_step i18n 120 python3 "$SCRIPT_DIR/i18n-check.py" static --project-dir "$PROJECT_DIR" --spec .onecommand-spec.json || failed=1
     promote_warnings i18n
   fi
