@@ -210,6 +210,14 @@ code on that stack via `stack-detector`. Headless runs (`claude -p`, the benchma
 Pass the choice to spec-analyzer as `PLATFORM=<custom|wordpress>`; it records it in `spec.blueprint.platform`.
 Never ask when the prompt already says it ("WordPress", "Next.js", "eigener Code", "React" …).
 
+**Redesign builds** (`/oc-redesign`: `.onecommand/redesign/plan.json` exists): no platform question — the plan
+chose custom code for the admin software. Add to the spec runner's task: spec-analyzer starts from
+`.onecommand/blueprint-spec.json` (skill `redesign` §R4), and after the other spec gates the runner runs
+```bash
+python3 "$OC_ROOT/hooks/redesign.py" check --spec .onecommand-spec.json
+```
+Exit 1 → fix the spec (restore facts and sources, CRM, redirects; replace demo facts by the real values) and re-check.
+
 **Spec runner.** The spec work runs in one subagent, so the long spec-analyzer, blueprint and stack
 instructions never enter this conversation. Dispatch a `general-purpose` subagent with `model: "opus"`
 (spec analysis is Opus work, see the model strategy) and this task:
@@ -482,6 +490,10 @@ Dispatch all four as subagents in ONE message (parallel):
 - Validates all Google Play requirements
 - Fixes: bundle ID com.example, targetSdk, permissions, icon sizes
 - Blocks delivery if critical items unresolved
+
+**Redesign builds** (spec has `redesign`): every fact marked `show` must be in the code and every old URL redirected —
+`python3 "$OC_ROOT/hooks/redesign.py" check --spec .onecommand-spec.json --project-dir "$PROJECT_DIR"`; exit 1 →
+demo-cleaner puts the real values in and adds the redirects, then re-check.
 
 ### 6b: Final regression gate
 

@@ -216,6 +216,12 @@ otherwise write "None — all checks and must-criteria passed.">
 
 ---
 
+## Herkunft der Inhalte
+
+<only when the spec has `redesign` — see "Redesign" below>
+
+---
+
 ## Beyond Your Request
 
 <list each item added by exceed-expectations with ★>
@@ -516,3 +522,18 @@ der Veröffentlichung durch Ihre echten Daten ersetzt werden (Impressum-Angaben 
 - Never present a demo fact as real anywhere in the report — not in "What Was Built", not in screenshot
   captions, not in the final message. Write "Demo-Adresse", not "Adresse".
 - When `demo_facts` is empty, omit the section.
+
+## Redesign — "Herkunft der Inhalte"
+
+When the spec has `redesign` (built with `/oc-redesign`), add **"Herkunft der Inhalte"**:
+
+- One line on the old site: address, platform, pages read, date.
+- A table of every fact with `show: true`: field, value, source (`site` → the old page's URL, `research` → the
+  source URL and date, `customer` → the note). Facts confirmed by more than one source say so.
+- "Bitte bestätigen": every conflict between sources and every `redesign.gaps` entry (those are the only demo
+  facts), the image rights and the team consent from `to_verify`.
+- The redirects (old URL → new page, 301) and the old site's weaknesses (`redesign.findings`) with what the
+  relaunch does instead (HTTPS, fonts served locally, alt texts, Impressum …).
+- The admin software: which modules handle what came from the old site (services, menu, opening hours) and that
+  every form now creates an inquiry in the CRM.
+- Research sources as a list of URLs. Never reviewer names or review texts.

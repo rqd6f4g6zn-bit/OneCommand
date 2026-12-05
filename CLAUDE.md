@@ -6,7 +6,7 @@ OneCommand is a Claude Code plugin that builds complete, production-ready softwa
 
 ```
 .claude-plugin/plugin.json   # Plugin manifest
-commands/                    # Slash commands (/onecommand, /oc-change, /onecommand-status, /oc-save, /oc-resume, /oc-doctor, /oc-update, /oc-ship, /oc-skills, /emil, /unslop)
+commands/                    # Slash commands (/onecommand, /oc-change, /oc-redesign, /onecommand-status, /oc-save, /oc-resume, /oc-doctor, /oc-update, /oc-ship, /oc-skills, /emil, /unslop)
 skills/                      # Reusable skills invoked by agents and commands
 agents/                      # Specialized agents for each build phase
 orchestrator/                # parts of the orchestrator read only when needed (build targets, 3b steps)
@@ -26,6 +26,7 @@ docs/superpowers/            # Design specs and implementation plans
 - `/oc-skills [topic]` — The skill library: every bundled and installed skill, searchable
 - `/emil <task>` — Emil Kowalski's design-engineering skills (polish, animation, native feel, worst-case data)
 - `/unslop <screen>` — Damir Sokolovsky's unslop: AI-looking UI into a designed interface (audit, direction, nine passes)
+- `/oc-redesign <url> [wishes]` — Relaunch an existing website: read it, research the operator, rebuild it with admin software + CRM
 - `/oc-update` — Install the latest release now (`check`, `status`, `off`, `on`)
 - `/oc-ship` — Deploy (Vercel, Fly, Hetzner, Coolify), test the live URL, roll back on failure (`plan`, `check`, `rollback`, `status`)
 
@@ -72,6 +73,11 @@ never stops for `/clear`. auto-clear SAVE is a silent checkpoint after every pha
   robotic speech engine, voice samples via `voice.tts_endpoint`, a pronunciation round trip via
   `voice.stt_endpoint`; run by the gate's `tour` stage.
   `dataset.py --task speech` checks voice recordings (own brand voice) and reports the hours per voice path.
+- `hooks/redesign.py crawl|facts|research|validate-research|plan|check` (`/oc-redesign`, skill `redesign`): an
+  existing site → `facts.json` (every fact with its URL) + `research.json` (public business info only; the
+  validator rejects private data, reviewer names, facts without source) → plan `website --context <industry>
+  --with <industry> --with crm` with `spec.redesign` (facts, 301 redirects, findings). `check` fails without CRM,
+  on an uncovered old URL, on a demo fact the facts already give; `--project-dir` also on shown facts missing in code.
 - `hooks/video.py probe|scenes|render|check`: website videos (ffmpeg) — cut, Ken Burns, MP4 + WebM + poster
   within `max_kb`; used by the `video-producer` skill when `spec.media.videos` is set.
 - `hooks/scene3d.py inspect|check`: 3D scenes on websites (spec `media.scenes`) — glTF size, triangles, texture
@@ -119,7 +125,8 @@ without it.
 `hooks/blueprint.py detect|expand|check`: spec-analyzer expands the matching blueprint and builds the
 spec on top; `check` fails when a module or a blueprint criterion (`source` tag) is dropped. A website for an
 industry (`expand website --context restaurant`) takes the industry's `website` block (guest-facing modules,
-page names, public look) and only `compliance` rules whose `scope` is not `software`. New
+page names, public look) and only `compliance` rules whose `scope` is not `software` — unless a software
+blueprint is in `--with` (redesign: website + industry + crm), then both. New
 blueprints: add a JSON file — `tests/test_blueprint.py` validates schema and every tier expansion.
 
 ## Skill Plan

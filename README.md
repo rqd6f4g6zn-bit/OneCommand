@@ -367,6 +367,7 @@ and without it the CLI stops waiting after 600 s. `bench/run.py` sets it.
 | `/oc-skills [topic]` | Skill library: every bundled and installed skill, searchable by topic |
 | `/emil <task>` | Emil Kowalski's design-engineering skills in one command: polish, animations (build, review, audit, performance), native feel on phones, worst-case data, prototypes |
 | `/unslop <screen, file or URL>` | Damir Sokolovsky's unslop: turns vibecoded, AI-looking UI into a designed interface — slop audit, direction, nine passes, story video on request |
+| `/oc-redesign <url> [wishes]` | Relaunch an existing website: read it, research the operator (public business info, every fact with source), rebuild it with admin software and CRM |
 | `/oc-update` | Install the latest OneCommand now (also happens automatically) |
 | `/oc-ship` | Deploy to Vercel, Fly.io, Hetzner or Coolify, test the live URL, roll back on failure |
 
