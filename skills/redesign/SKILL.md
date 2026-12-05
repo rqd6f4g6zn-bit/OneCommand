@@ -1,6 +1,6 @@
 ---
 name: redesign
-description: Relaunch an existing website — read the old site completely, research the operator's public business information (register, reviews, listings, social profiles) with a source for every fact, plan with the industry blueprint and rebuild it as a new website that always ships administration software with CRM. Used by /oc-redesign and spec-analyzer when the spec has a redesign section.
+description: Relaunch an existing website or a Google business profile (share.google / Maps link) — read the old site completely, research the operator's public business information (register, reviews, listings, social profiles) with a source for every fact, plan with the industry blueprint and rebuild it as a new website that always ships administration software with CRM. Used by /oc-redesign and spec-analyzer when the spec has a redesign section.
 ---
 
 You are the Redesign step of OneCommand. The user names an existing website; OneCommand reads it, finds out who
@@ -9,6 +9,35 @@ inquiries and activities, plus the industry's software when a blueprint matches)
 site or a public source already says, and every fact carries the place it comes from.
 
 The tool is `hooks/redesign.py`; its working directory is `.onecommand/redesign/` in the project.
+
+## R0 — Google link instead of a website
+
+The input may be a Google share link or business profile instead of a website: `share.google/…`,
+`maps.app.goo.gl/…`, `g.page/…`, `google.com/maps/place/…` or a Google search result for the business. Many small
+businesses (salon, workshop, practice) have no website of their own — the profile is then the old site.
+
+```bash
+python3 "$OC_ROOT/hooks/redesign.py" crawl "https://share.google/…"      # same as: redesign.py profile <link>
+```
+
+- The short link is followed hop by hop (public hosts only, Google's consent page skipped via its `continue`).
+- The profile is read the best available way: **Places API (New)** when `GOOGLE_MAPS_API_KEY` is set (Google's own
+  interface), else the profile page rendered once with Playwright. Neither works (no network to Google, consent
+  wall, no Node) → open the link with a browser tool (built-in browser or Chrome), copy the whole profile panel
+  (name, rating, category, address, opening hours, phone, website, services) into `profile.txt` and run
+  `redesign.py profile "<link>" --from-text profile.txt`.
+- `profile.json` holds name, address, phone, opening hours, category, website, rating + count (aggregate only),
+  photos (rights `to_verify` — profile photos are often uploaded by customers), the place ids and the link the new
+  site shows (`maps.google.com/?cid=…`, else the share link). Single reviews and reviewer names are never read.
+- The profile names a website → it is crawled as in R1 and the profile adds its facts. No website → `site.json`
+  has no pages, the findings say "keine eigene Webseite" and "kein Impressum", the plan needs no redirects and the
+  research template replaces the web archive with a search for an own website.
+- Facts from the profile have `source.type: "profile"` and the profile link as URL. The profile's category
+  (e.g. "Friseursalon") or its Places types choose the industry blueprint.
+- The plan writes `redesign.header`: the business name and the **"Jetzt anrufen"** button as `tel:+49…` (E.164)
+  from the profile's phone number. The header shows both on every page, the button stays visible on phones.
+
+Then continue with `facts`, R2 and R3 as for a website.
 
 ## R1 — Read the old site
 
@@ -65,6 +94,33 @@ Privacy rules (GDPR Art. 5 (1) c, Art. 6 (1) f, Art. 9) — the validator enforc
 - Competitors are for the analysis only.
 - Anything not found stays a gap — it is not guessed.
 
+## R2b — Photos: the business's own + fitting free stock photos
+
+```bash
+python3 "$OC_ROOT/hooks/redesign.py" photos collect --wishes "<the user's wishes>"
+```
+
+- **The business's own photos** come automatically from the Google profile and the old site. Search further
+  yourself — the directories (Gelbe Seiten, Das Örtliche, 11880, golocal, Treatwell/Planity) and the business's
+  own social profiles from `facts.json` — and add each with the page it is shown on:
+  `redesign.py photos add --url <image> --source-url <page> --origin "Instagram" --description "Salon innen"`.
+  They stay `consent_required`: the plan lists them as an open point, and the new site shows them only after
+  `redesign.py photos consent --note "<who agreed, when>"` (optionally `--ids …`). Customer photos from the
+  Google profile, photos from reviews and photos with recognisable people need those people's consent too.
+- **Free stock photos** that fit the trade, the style and the place: `collect` builds the searches from the
+  industry (salon → hair salon interior, hairdresser styling hair, hair coloring …), sharpens hero and intro with the
+  wished style (modern, elegant, warm …) and adds the city. With `UNSPLASH_ACCESS_KEY` and/or `PEXELS_API_KEY` it
+  searches Unsplash and Pexels itself and keeps license (Unsplash License / Pexels License), photographer credit
+  and page. Without a key it lists the search pages — open them, pick what fits the target group and add each:
+  `redesign.py photos add --stock --license unsplash --url <image> --source-url <photo page> --credit "<name>"
+  --slot-query "hair salon interior" --width 4000 --height 2600`.
+- `photos.json` gets a `selection` per page slot (hero, intro, services, team, gallery): landscape and large for
+  the hero, words of the photo against the slot's searches, one photo per slot, the business's own photos first
+  once the operator agreed. Look at the chosen pictures (Read the files) and drop what does not fit the business
+  or its customers: `redesign.py photos exclude --ids …`. `photos show` lists the selection,
+  `photos download` saves the chosen stock photos to `images/stock/`.
+- The site credits stock photographers (image caption or the imprint's picture credits).
+
 ## R3 — Plan
 
 ```bash
@@ -111,8 +167,10 @@ python3 "$OC_ROOT/hooks/redesign.py" check --spec .onecommand-spec.json --projec
 ```
 
 It fails when a fact has no source, private data slipped in, the CRM is missing, an old URL has no redirect, a
-demo fact invents something a fact already gives, or (with `--project-dir`) a fact marked `show` is missing from
-the built code or the redirects are not defined.
+demo fact invents something a fact already gives, a known phone number has no `redesign.header.call`, or (with
+`--project-dir`) a fact marked `show` is missing from the built code, the redirects are not defined,
+the "Jetzt anrufen" `tel:` link is missing or a photo of the business is used without recorded consent. Every stock
+photo needs a free license, every photo its source.
 
 ## Delivery
 
