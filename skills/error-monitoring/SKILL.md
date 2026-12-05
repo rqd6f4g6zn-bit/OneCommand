@@ -227,7 +227,19 @@ SENTRY_RELEASE=
 MONITORING_PROBE_TOKEN=
 ```
 
-`deploy.sh` (automation-installer) exports `SENTRY_RELEASE=$(git rev-parse --short HEAD)` before the build.
+`deploy.sh` (automation-installer) exports `SENTRY_RELEASE=$(git rev-parse --short HEAD)` and passes it to
+`docker compose build` as build args. Shell exports alone reach neither the image build nor the container, so:
+
+- `Dockerfile` (builder stage, before `npm run build`):
+  ```dockerfile
+  ARG SENTRY_RELEASE
+  ARG NEXT_PUBLIC_SENTRY_RELEASE
+  ENV SENTRY_RELEASE=$SENTRY_RELEASE NEXT_PUBLIC_SENTRY_RELEASE=$NEXT_PUBLIC_SENTRY_RELEASE
+  ```
+  and `ENV SENTRY_RELEASE=$SENTRY_RELEASE` again in the runner stage (`ARG SENTRY_RELEASE` first).
+- `docker-compose.yml`, app service: `build.args: [SENTRY_RELEASE, NEXT_PUBLIC_SENTRY_RELEASE]` and
+  `environment: SENTRY_RELEASE: ${SENTRY_RELEASE:-unknown}` plus `SENTRY_DSN: ${SENTRY_DSN:-}`.
+- Vercel/Netlify: set `SENTRY_RELEASE` from the platform's commit variable (`VERCEL_GIT_COMMIT_SHA`).
 
 ## Step 6 — `deploy/monitoring/` for the customer's server
 

@@ -325,6 +325,9 @@ COMPOSE="${COMPOSE_FILE:-docker-compose.yml}"
 # Error reports are tagged with the deployed version (error-monitoring skill).
 export SENTRY_RELEASE="${SENTRY_RELEASE:-$(git rev-parse --short HEAD 2>/dev/null || date +%Y%m%d%H%M)}"
 export NEXT_PUBLIC_SENTRY_RELEASE="$SENTRY_RELEASE"
+# Exports do not reach `docker compose build`: pass the release as build args (NEXT_PUBLIC_* is inlined at build
+# time) — the compose services read SENTRY_RELEASE: ${SENTRY_RELEASE} for the runtime.
+RELEASE_ARGS=(--build-arg "SENTRY_RELEASE=$SENTRY_RELEASE" --build-arg "NEXT_PUBLIC_SENTRY_RELEASE=$SENTRY_RELEASE")
 
 deploy_db() {
   echo "→ DB migrations"
@@ -337,7 +340,7 @@ deploy_db() {
 
 deploy_backend() {
   echo "→ Backend"
-  docker compose -f "$COMPOSE" build api
+  docker compose -f "$COMPOSE" build "${RELEASE_ARGS[@]}" api
   deploy_db
   docker compose -f "$COMPOSE" up -d api
   docker compose -f "$COMPOSE" exec -T api curl -fsS http://localhost:3000/api/health || \
@@ -348,7 +351,7 @@ deploy_backend() {
 deploy_frontend() {
   echo "→ Frontend"
   if [ -f "docker-compose.yml" ] && grep -q "service.*nginx\|service.*web\|service.*frontend" "$COMPOSE"; then
-    docker compose -f "$COMPOSE" build web frontend nginx 2>/dev/null || true
+    docker compose -f "$COMPOSE" build "${RELEASE_ARGS[@]}" web frontend nginx 2>/dev/null || true
     docker compose -f "$COMPOSE" up -d web frontend nginx 2>/dev/null || true
   else
     npm run build

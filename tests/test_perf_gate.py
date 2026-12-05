@@ -221,6 +221,10 @@ http.createServer((req, res) => {
   const u = req.url.split('?')[0];
   if (u === '/hero.png') return res.writeHead(200, {'content-type': 'image/png'}).end(HERO);
   if (u === '/legacy.js') return res.writeHead(200, {'content-type': 'text/javascript'}).end('window.a=' + JSON.stringify('x'.repeat(30000)));
+  const authed = /sid=ok/.test(req.headers.cookie || '');
+  if (u === '/login' && req.method === 'POST') return res.writeHead(303, {'set-cookie': 'sid=ok; Path=/; HttpOnly', location: '/dashboard'}).end();
+  if (u === '/login') return res.writeHead(200, {'content-type': 'text/html'}).end('<!doctype html><html><body><h1>Anmelden</h1><form method="post" action="/login"><input type="email" name="email"><input type="password" name="password"><button type="submit">Login</button></form></body></html>');
+  if (u === '/dashboard') return authed ? res.writeHead(200, {'content-type': 'text/html'}).end('<!doctype html><html><body><h1>Übersicht</h1><p>Willkommen zurück.</p></body></html>') : res.writeHead(302, {location: '/login'}).end();
   if (u === '/' || u === '/leicht') return res.writeHead(200, {'content-type': 'text/html; charset=utf-8'}).end(page(u === '/'));
   res.writeHead(404).end();
 }).listen(process.env.PORT, '127.0.0.1');
@@ -277,3 +281,35 @@ def test_phone_visit_finds_heavy_page_and_passes_light_one(site):
         "performance_budget": {"mobile": {"lcp_ms": 6000}}})
     r = py("perf-gate.py", "run", "--project-dir", str(site), timeout=600)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_pages_behind_the_login_are_measured_and_the_password_stays_off_disk(site):
+    write_json(site / ".onecommand-spec.json", {
+        "project_name": "Site", "app_type": "web-app", "build_targets": ["web"], "auth_type": "session",
+        "pages": ["/leicht", "/login", "/dashboard"],
+        "demo": {"login_path": "/login", "accounts": [{"role": "admin", "email": "a@x.demo", "password": "Geheim-123!"}]},
+        "performance_budget": {"mobile": {"lcp_ms": 6000}}})
+    r = py("perf-gate.py", "run", "--project-dir", str(site), timeout=600)
+    assert r.returncode == 0, r.stdout + r.stderr
+    out = site / ".onecommand" / "perf"
+    report = json.loads((out / "report.json").read_text())
+    dash = next(p for p in report["pages"] if p["path"] == "/dashboard")
+    assert dash["login"] and not dash["issues"]
+    for f in out.iterdir():
+        assert "Geheim-123!" not in f.read_text(errors="replace"), f.name
+    assert not (out / "storage-state.json").exists()
+
+
+def test_lighthouse_pages_cover_public_and_private():
+    assert perf.lighthouse_pages(["/", "/a", "/b"], ["/app", "/app/x"], 3) == ["/", "/a", "/app"]
+    assert perf.lighthouse_pages(["/login"], ["/app", "/app/x", "/app/y"], 3) == ["/login", "/app", "/app/x"]
+    assert perf.lighthouse_pages(["/", "/a", "/b"], [], 3) == ["/", "/a", "/b"]
+    assert perf.lighthouse_pages([], ["/app"], 3) == ["/app"]
+
+
+def test_session_cookie_from_storage_state(tmp_path):
+    state = tmp_path / "s.json"
+    write_json(state, {"cookies": [{"name": "sid", "value": "ok", "domain": "127.0.0.1"},
+                                   {"name": "ad", "value": "x", "domain": ".tracker.example"}]})
+    assert perf.session_cookie(state, "http://127.0.0.1:3260") == "sid=ok"
+    assert perf.session_cookie(tmp_path / "missing.json", "http://127.0.0.1") is None

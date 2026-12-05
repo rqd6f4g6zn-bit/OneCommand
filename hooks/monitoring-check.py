@@ -10,7 +10,7 @@ this script proves it.
 static   (gate stage "static", step "monitoring") reads the code:
          - a Sentry-compatible SDK in package.json (@sentry/nextjs, @sentry/node, … — GlitchTip speaks their protocol),
          - Sentry.init with the DSN from the environment, never a DSN in the source,
-         - no sendDefaultPii: true; a beforeSend that scrubs (warning when missing),
+         - no sendDefaultPii: true; a beforeSend that scrubs,
          - browser reporting through a tunnel on the app's own domain (warning when missing),
          - the health route (monitoring.health_path) and the probe (MONITORING_PROBE_TOKEN, header x-monitoring-probe),
          - .env.example lists the DSN variable and MONITORING_PROBE_TOKEN,
@@ -215,8 +215,10 @@ def static_check(project: Path, spec: dict[str, Any]) -> tuple[list[str], list[s
                 and not any(v in dsn.group(1) for v in dsn_vars):
             errors.append(f"{rel}: dsn is not read from the environment ({dsn.group(1).strip()[:50]})")
         if not re.search(r"\bbeforeSend\s*[:(]", call):
-            warnings.append(f"{rel}: Sentry.init has no beforeSend — scrub e-mail addresses, tokens and request bodies "
-                            "before an event leaves the server")
+            # The probe can only check cookie and Authorization; e-mail addresses, form bodies and tokens in messages
+            # are removed by the scrubber alone, so a missing one blocks.
+            errors.append(f"{rel}: Sentry.init has no beforeSend — scrub e-mail addresses, tokens and request bodies "
+                          "before an event leaves the server (skill error-monitoring, Step 3: beforeSend: scrubEvent)")
         if re.search(r"NEXT_PUBLIC_|PUBLIC_|VITE_|client", str(rel) + call):
             browser_side = True
             if not re.search(r"\btunnel\s*:", call) and not any(re.search(r"tunnelRoute\s*:", t) for t in texts.values()):

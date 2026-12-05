@@ -146,14 +146,19 @@ def test_sentry_provider_needs_no_compose(tmp_path):
     assert static(p).returncode == 0
 
 
-def test_warnings_for_missing_scrubbing_tunnel_and_release(tmp_path):
+def test_warnings_for_missing_tunnel_and_release(tmp_path):
     p = project(tmp_path, **{
-        "sentry.server.config.ts": INIT.replace("  beforeSend: scrubEvent,\n", "").replace("  release: process.env.SENTRY_RELEASE,\n", ""),
+        "sentry.server.config.ts": INIT.replace("  release: process.env.SENTRY_RELEASE,\n", ""),
         "instrumentation-client.ts": INIT.replace("SENTRY_DSN", "NEXT_PUBLIC_SENTRY_DSN").replace("  release: process.env.SENTRY_RELEASE,\n", ""),
     })
     r = static(p)
     assert r.returncode == 0, r.stdout
-    assert "has no beforeSend" in r.stdout and "without tunnel" in r.stdout and "sets no release" in r.stdout
+    assert "without tunnel" in r.stdout and "sets no release" in r.stdout
+
+
+def test_missing_scrubber_blocks(tmp_path):
+    r = static(project(tmp_path, **{"sentry.server.config.ts": INIT.replace("  beforeSend: scrubEvent,\n", "")}))
+    assert r.returncode == 1 and "has no beforeSend" in r.stdout
 
 
 def test_tests_and_build_output_are_not_scanned(tmp_path):

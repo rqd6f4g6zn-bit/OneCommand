@@ -259,6 +259,8 @@ let pw;
 try { pw = req('@playwright/test'); } catch { pw = req('playwright'); }
 const { chromium } = pw;
 const origin = new URL(cfg.base_url).origin;
+// The demo login comes through the environment, never through config.json (that file stays on disk).
+const account = process.env.OC_PERF_ACCOUNT ? JSON.parse(process.env.OC_PERF_ACCOUNT) : null;
 const out = { login: null, pages: [], profile: cfg.profile };
 
 // Observers are installed before any page script runs, so nothing is missed.
@@ -292,7 +294,7 @@ const TYPE = { Document: 'document', Script: 'js', Stylesheet: 'css', Image: 'im
                XHR: 'data', Fetch: 'data', EventSource: 'data', WebSocket: 'data', Manifest: 'other', Other: 'other' };
 
 async function login(browser) {
-  const acct = cfg.account;
+  const acct = account;
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: cfg.locale, ignoreHTTPSErrors: true });
   const page = await ctx.newPage();
   const rec = { account: acct.email, ok: false };
@@ -390,12 +392,12 @@ async function measure(browser, target, withLogin) {
 const browser = await chromium.launch({ args: [`--lang=${cfg.locale}`] });
 try {
   for (const p of cfg.public) await measure(browser, p, false);
-  if (cfg.private.length && cfg.account) {
+  if (cfg.private.length && account) {
     if (await login(browser)) for (const p of cfg.private) await measure(browser, p, true);
   }
 } finally {
   await browser.close();
-  try { fs.unlinkSync(path.join(cfg.out_dir, 'storage-state.json')); } catch {}
+  // storage-state.json (the session) is removed by perf-gate.py after Lighthouse has used it.
   fs.writeFileSync(path.join(cfg.out_dir, 'measure.json'), JSON.stringify(out, null, 2));
 }
 """
@@ -525,8 +527,32 @@ def chrome_path(project: Path) -> str | None:
     return path if path and Path(path).exists() else None
 
 
+def lighthouse_pages(public: list[str], private: list[str], n: int) -> list[str]:
+    """Up to n pages, shared between public pages and pages behind the login, so both are scored."""
+    if n <= 0:
+        return []
+    half = (n + 1) // 2 if private else n
+    chosen = public[:half]
+    chosen += private[: n - len(chosen)]
+    chosen += [p for p in public if p not in chosen][: n - len(chosen)]
+    return chosen
+
+
+def session_cookie(storage: Path, base_url: str) -> str | None:
+    """Cookie header for the app's host from Playwright's storage state (the demo login's session)."""
+    try:
+        state = json.loads(storage.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    host = re.sub(r"^https?://", "", base_url).split("/")[0].split(":")[0]
+    pairs = [f"{c['name']}={c['value']}" for c in state.get("cookies") or []
+             if str(c.get("domain", "")).lstrip(".") in (host, "localhost", "127.0.0.1")]
+    return "; ".join(pairs) or None
+
+
 def run_lighthouse(project: Path, out_dir: Path, base_url: str, pages: list[str], minimums: dict[str, float],
-                   timeout: int) -> tuple[list[dict[str, Any]], list[str]]:
+                   timeout: int, cookie: str | None = None,
+                   private: set[str] | None = None) -> tuple[list[dict[str, Any]], list[str]]:
     """→ (per-page scores, problems). Problems are blocking: the spec asked for these scores."""
     binary = lighthouse_bin(project)
     if not binary:
@@ -544,6 +570,8 @@ def run_lighthouse(project: Path, out_dir: Path, base_url: str, pages: list[str]
         report.unlink(missing_ok=True)
         cmd = [binary, base_url + target, "--quiet", "--output=json", f"--output-path={report}",
                f"--only-categories={categories}", "--chrome-flags=--headless=new --no-sandbox --disable-gpu"]
+        if cookie and target in (private or set()):
+            cmd.append("--extra-headers=" + json.dumps({"Cookie": cookie}))   # scored as the demo login sees it
         try:
             proc = subprocess.run(cmd, cwd=project, capture_output=True, text=True, timeout=timeout,
                                   env={**os.environ, "CHROME_PATH": chrome})
@@ -558,7 +586,8 @@ def run_lighthouse(project: Path, out_dir: Path, base_url: str, pages: list[str]
         for cat in categories.split(","):
             score = ((data.get("categories") or {}).get(cat) or {}).get("score")
             scores[cat] = None if score is None else int(round(score * 100))
-        results.append({"path": target, "scores": scores, "report": report.name})
+        results.append({"path": target, "scores": scores, "report": report.name,
+                        "login": bool(cookie and target in (private or set()))})
         for cat, minimum in minimums.items():
             got = scores.get(cat)
             if got is None:
@@ -684,7 +713,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         cfg = {
             "base_url": base_url, "out_dir": str(out_dir), "project_dir": str(project),
             "public": public, "private": private if accounts else [],
-            "account": accounts[0] if accounts else None, "login_path": demo.get("login_path"),
+            "account": {"email": accounts[0].get("email"), "role": accounts[0].get("role")} if accounts else None,
+            "login_path": demo.get("login_path"),
             "profile": PHONE, "network": NETWORK, "cpu_slowdown": CPU_SLOWDOWN,
             "locale": tour.locale_for(spec.get("ui_language")),
             "nav_timeout_ms": args.nav_timeout * 1000, "settle_timeout_ms": 10000, "quiet_ms": 1500,
@@ -695,8 +725,11 @@ def cmd_run(args: argparse.Namespace) -> int:
         log(f"▶ phone visit of {len(public) + len(cfg['private'])} page(s): CPU {CPU_SLOWDOWN}× slower, "
             f"{NETWORK['latency']} ms, {NETWORK['down_kbps'] / 1024:.1f} Mbit/s, no cache")
         try:
+            env = tour.browser_env(cfg["locale"])
+            if accounts and cfg["private"]:
+                env["OC_PERF_ACCOUNT"] = json.dumps(accounts[0])
             proc = subprocess.run(["node", str(script), str(out_dir / "config.json")], cwd=project, capture_output=True,
-                                  text=True, timeout=args.timeout, env=tour.browser_env(cfg["locale"]))
+                                  text=True, timeout=args.timeout, env=env)
         except subprocess.TimeoutExpired:
             print(f"  ✗ measurement timed out after {args.timeout}s")
             return 1
@@ -707,13 +740,15 @@ def cmd_run(args: argparse.Namespace) -> int:
             return 1
         minimums = budget_spec.get("lighthouse") or {}
         if minimums and not args.no_lighthouse:
-            lh_pages = (public + cfg["private"])[: args.lighthouse_pages]
-            lh_pages = [p for p in lh_pages if p in public] or lh_pages[:1]
+            cookie = session_cookie(out_dir / "storage-state.json", base_url)
+            lh_pages = lighthouse_pages(public, cfg["private"] if cookie else [], args.lighthouse_pages)
             log(f"▶ Lighthouse on {', '.join(lh_pages)}")
-            lh_results, problems = run_lighthouse(project, out_dir, base_url, lh_pages, minimums, args.lighthouse_timeout)
+            lh_results, problems = run_lighthouse(project, out_dir, base_url, lh_pages, minimums, args.lighthouse_timeout,
+                                                  cookie=cookie, private=set(cfg["private"]))
     finally:
         if server:
             server.stop()
+        (out_dir / "storage-state.json").unlink(missing_ok=True)
 
     measured = json.loads((out_dir / "measure.json").read_text(encoding="utf-8"))
     if cfg["private"] and measured.get("login") and not measured["login"].get("ok"):
