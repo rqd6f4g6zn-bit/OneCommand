@@ -1,0 +1,161 @@
+{
+  "id": "fitness-studio",
+  "name": "Fitnessstudio & Kursstudio",
+  "kind": "industry",
+  "version": 1,
+  "ui_language": "de",
+  "aliases": ["fitnessstudio", "fitness-studio", "fitnessstudios", "fitnesscenter", "fitness-center", "fitnessclub", "gym", "studiosoftware", "fitnesssoftware", "fitness-software", "yogastudio", "yoga-studio", "pilatesstudio", "crossfit", "crossfit-box", "boxstudio", "kampfsportschule", "tanzschule", "kursstudio", "kursbuchung", "kursplan", "mitgliedsvertrag", "gym management", "fitness club"],
+  "summary": "Mitgliedsverträge online mit Laufzeit, Ruhezeit und Kündigungsschaltfläche, SEPA-Lastschrift mit Mandat und Rücklastschriften, Check-in per QR-Code, Kursplan mit Buchung und Warteliste, Trainerplanung, Trainingspläne und Auswertungen.",
+  "design": {"personality": ["energisch", "klar", "motivierend"], "typefaces": {"display": "Archivo", "text": "Inter"}, "palette": "kräftiges Elektrisch-Blau oder die Studiofarbe als Marke auf tiefem Graphit; Kursauslastung als Balken in einer Farbe, Warteliste als gestrichelter Rand; keine Neon-Flut", "density": "comfortable", "signature_ideas": ["Kursplan als Wochenraster mit Auslastungsbalken je Kurs und 'Noch 3 Plätze' statt Zahlenkolonnen", "Check-in-Bildschirm am Eingang: großer QR-Scanner, Foto des Mitglieds und Vertragsstatus in einer Farbe", "Mitgliederkarte mit Vertragsende, nächster Abbuchung und Ruhezeit auf einen Blick"], "references": ["Eversports", "Mindbody", "Urban Sports Club"], "avoid": ["Stockfotos durchtrainierter Models statt eigenem Studio", "versteckter Kündigungsweg", "Rot für 'gesperrt' am Check-in, das vor anderen Mitgliedern bloßstellt", "Countdown- und Druckelemente beim Vertragsabschluss"]},
+  "roles": [
+    {"id": "admin", "name": "Inhaber / Studioleitung", "can": "alles inkl. Tarife, Verträge, Lastschriften, Mitarbeiter und Auswertungen"},
+    {"id": "front-desk", "name": "Theke", "can": "Mitglieder anlegen, Check-in, Verträge abschließen, Ruhezeiten erfassen, Tageskarten verkaufen"},
+    {"id": "trainer", "name": "Trainer", "can": "eigene Kurse, Teilnehmerlisten, Trainingspläne der betreuten Mitglieder", "tier": "pro"},
+    {"id": "member", "name": "Mitglied", "can": "Kurse buchen, eigenen Vertrag und Abbuchungen sehen, Daten ändern, kündigen"}
+  ],
+  "entities": [
+    {"name": "User", "fields": ["name", "email", "role", "qualifications", "active"], "tier": "mvp"},
+    {"name": "Plan", "fields": ["name", "monthlyFee", "setupFee", "initialTermMonths", "noticeDays", "includedCourses", "offPeakOnly", "active"], "tier": "mvp"},
+    {"name": "Member", "fields": ["memberNumber", "name", "email", "phone", "birthDate", "address", "photo", "qrToken", "status(active|paused|cancelled|blocked)", "healthNotes", "healthConsentAt"], "tier": "mvp"},
+    {"name": "Contract", "fields": ["memberId", "planId", "startsAt", "initialEndsAt", "cancelledAt", "endsAt", "cancellationType(ordinary|extraordinary)", "cancellationReason", "signedAt"], "tier": "mvp"},
+    {"name": "Pause", "fields": ["contractId", "from", "to", "reason(illness|pregnancy|other)", "documentRef"], "tier": "mvp"},
+    {"name": "SepaMandate", "fields": ["memberId", "mandateReference", "iban", "accountHolder", "signedAt", "creditorId", "status(active|revoked)"], "tier": "mvp"},
+    {"name": "Charge", "fields": ["contractId", "period", "amount", "dueDate", "preNotifiedAt", "status(planned|collected|returned|paid_manually)", "returnReason"], "tier": "mvp"},
+    {"name": "CheckIn", "fields": ["memberId", "at", "result(ok|paused|blocked|unknown)"], "tier": "mvp"},
+    {"name": "CourseType", "fields": ["name", "description", "level", "durationMinutes"], "tier": "mvp"},
+    {"name": "CourseSession", "fields": ["courseTypeId", "trainerId", "room", "start", "capacity", "cancelledAt"], "tier": "mvp"},
+    {"name": "CourseBooking", "fields": ["sessionId", "memberId", "status(booked|waitlist|cancelled|attended|no_show)", "bookedAt"], "tier": "mvp"},
+    {"name": "Shift", "fields": ["userId", "start", "end", "area"], "tier": "pro"},
+    {"name": "TrainingPlan", "fields": ["memberId", "trainerId", "exercises", "createdAt", "reviewAt"], "tier": "pro"},
+    {"name": "DayPass", "fields": ["buyerEmail", "validOn", "paymentId", "qrToken"], "tier": "pro"},
+    {"name": "Location", "fields": ["name", "address", "openingHours", "accessControllerId"], "tier": "enterprise"}
+  ],
+  "modules": [
+    {"id": "auth", "name": "Anmeldung & Rollen", "tier": "mvp",
+     "features": ["Login für Studioleitung, Theke und Trainer", "Mitgliederbereich mit eigenem Login", "Mitglieder sehen nur ihre eigenen Daten"],
+     "criteria": [
+       {"title": "Unauthenticated access to /members redirects to /login", "verification": "e2e", "start": "/members", "requires_auth": false, "steps": ["Open /members without a session"], "expected": ["URL is /login"]},
+       {"title": "A member cannot read another member's contract", "verification": "api", "steps": ["Log in as Mitglied 'Tom Berger'", "GET the contract of member 'Lisa Hahn'"], "expected": ["HTTP 403 or 404", "No IBAN of Lisa Hahn is in the response"]}
+     ]},
+    {"id": "contracts", "name": "Tarife & Mitgliedsverträge", "tier": "mvp",
+     "features": ["Tarife mit Monatsbeitrag, Aufnahmegebühr, Erstlaufzeit höchstens 24 Monate und Kündigungsfrist", "Vertragsabschluss online und an der Theke mit Zusammenfassung vor dem Button 'zahlungspflichtig abschließen'", "Nach der Erstlaufzeit läuft der Vertrag unbefristet mit höchstens einem Monat Kündigungsfrist", "Vertrag als PDF per E-Mail"],
+     "criteria": [
+       {"title": "Online sign-up shows the summary before the payment button and mails the contract", "verification": "e2e", "start": "/join", "requires_auth": false, "steps": ["Choose tariff 'Flex 12' (39,90 €/Monat, 12 Monate, Aufnahmegebühr 29,00 €)", "Enter name 'Tom Berger', address, birth date, IBAN DE89370400440532013000 and accept the SEPA mandate", "Click 'zahlungspflichtig abschließen'"], "expected": ["Before the button the page shows '39,90 € monatlich', 'Erstlaufzeit 12 Monate', 'Aufnahmegebühr 29,00 €' and the notice period", "Page shows 'Willkommen, Tom'", "Outbox contains a mail with the contract PDF and the mandate reference"]},
+       {"title": "A tariff with an initial term over 24 months cannot be saved", "verification": "e2e", "start": "/admin/plans", "requires_auth": true, "steps": ["Create tariff 'Treue 36' with initial term 36 months", "Click 'Speichern'"], "expected": ["Error 'Erstlaufzeit höchstens 24 Monate' is visible", "/admin/plans does not list 'Treue 36'"]}
+     ]},
+    {"id": "cancellation", "name": "Kündigung & Ruhezeiten", "tier": "mvp",
+     "features": ["Kündigungsschaltfläche 'Verträge hier kündigen' ohne Login erreichbar mit Bestätigungsseite und Button 'jetzt kündigen'", "Sofortige Bestätigung in Textform mit Eingang und Vertragsende", "Außerordentliche Kündigung mit Grund (z. B. Umzug, Krankheit) zur Prüfung", "Ruhezeiten bei Krankheit oder Schwangerschaft verschieben die Abbuchungen"],
+     "criteria": [
+       {"title": "The cancellation button sends an instant confirmation with the end date", "verification": "e2e", "start": "/kuendigen", "requires_auth": false, "steps": ["Open /kuendigen from the footer link 'Verträge hier kündigen'", "Enter name 'Tom Berger', member number and e-mail, choose 'ordentliche Kündigung' without a date", "Click 'jetzt kündigen'"], "expected": ["The page shows date and time of receipt and the earliest end date", "Outbox contains a confirmation to Tom with receipt time and end date", "/members/[id] for Tom shows status 'gekündigt zum' with that date"]},
+       {"title": "A pause moves the next charge", "verification": "e2e", "start": "/members/[id]", "requires_auth": true, "steps": ["Tom's next charge is on the 1st of next month", "Enter 'Ruhezeit' for the whole next month with reason 'Krankheit' and an attest"], "expected": ["No charge is planned for next month", "The contract end moves by one month"]}
+     ]},
+    {"id": "sepa", "name": "SEPA-Lastschrift & Rücklastschriften", "tier": "mvp",
+     "features": ["SEPA-Mandat mit Mandatsreferenz und Gläubiger-ID", "Monatlicher Sammeleinzug als pain.008-Datei oder über einen Zahlungsdienstleister", "Vorabankündigung (Pre-Notification) mit Betrag und Datum", "Rücklastschriften importieren, Mitglied informieren, Gebühr nur in tatsächlicher Höhe"],
+     "criteria": [
+       {"title": "The monthly collection contains every active contract once", "verification": "api", "steps": ["Seed 3 active contracts, 1 paused, 1 ended last month", "POST /api/collections for next month"], "expected": ["The generated pain.008 file contains exactly 3 transactions with the mandate references", "Each member received a pre-notification with amount and due date"]},
+       {"title": "A returned debit marks the charge and notifies the member", "verification": "e2e", "start": "/admin/collections", "requires_auth": true, "steps": ["Import a return file with Tom's charge and reason 'AC04'", "Open /members/[id] for Tom"], "expected": ["Tom's charge shows 'Rücklastschrift'", "Outbox contains a mail to Tom with the open amount", "The check-in screen shows 'Bitte an der Theke melden' for Tom"]}
+     ]},
+    {"id": "check-in", "name": "Check-in", "tier": "mvp",
+     "features": ["QR-Code in der Mitglieder-App oder auf der Karte", "Check-in-Bildschirm mit Foto und Status ohne Details zu Zahlungen für andere sichtbar", "Ruhende und gekündigte Verträge werden abgewiesen", "Tagesliste der Check-ins"],
+     "criteria": [
+       {"title": "Active member checks in, a paused member is refused", "verification": "e2e", "start": "/check-in", "requires_auth": true, "steps": ["Scan Tom's QR code (active)", "Scan Lisa's QR code (pause this month)"], "expected": ["For Tom the screen shows his photo and 'Willkommen, Tom'", "For Lisa the screen shows 'Vertrag ruht – bitte an der Theke melden'", "/check-in/today lists Tom and not Lisa as checked in"]}
+     ]},
+    {"id": "courses", "name": "Kursplan & Buchung", "tier": "mvp",
+     "features": ["Wochenkursplan mit Trainer, Raum und Kapazität", "Mitglieder buchen und stornieren bis zu einer Frist", "Warteliste rückt automatisch nach und benachrichtigt", "Kursausfall benachrichtigt alle Gebuchten"],
+     "criteria": [
+       {"title": "A full course puts the next member on the waitlist, who moves up on cancellation", "verification": "e2e", "start": "/courses", "requires_auth": true, "steps": ["'Spinning' tomorrow 18:00 has 12 of 12 places booked", "As Lisa click 'Buchen'", "One booked member cancels"], "expected": ["Lisa sees 'Warteliste Platz 1'", "After the cancellation Lisa's booking shows 'Gebucht'", "Outbox contains a mail to Lisa 'Du bist nachgerückt'"]}
+     ]},
+    {"id": "staff", "name": "Trainer & Dienstplan", "tier": "pro",
+     "features": ["Trainer mit Qualifikationen (z. B. Lizenz, Erste Hilfe) und Ablaufdatum", "Dienstplan Theke und Fläche, Kurse den Trainern zuordnen", "Warnung bei abgelaufener Erste-Hilfe-Qualifikation"],
+     "criteria": [
+       {"title": "A trainer with an expired qualification is flagged on the course", "verification": "e2e", "start": "/admin/staff", "requires_auth": true, "steps": ["Trainer 'Ben' has 'Erste Hilfe' valid until yesterday", "Assign Ben to 'Spinning' tomorrow 18:00"], "expected": ["Warning 'Erste-Hilfe-Nachweis abgelaufen' is visible next to Ben's course"]}
+     ]},
+    {"id": "training-plans", "name": "Trainingspläne", "tier": "pro",
+     "features": ["Trainingsplan mit Übungen, Sätzen, Wiederholungen und Gewicht", "Gesundheitsfragebogen nur mit ausdrücklicher Einwilligung", "Mitglied sieht den Plan im Mitgliederbereich"],
+     "criteria": [
+       {"title": "A health questionnaire is not stored without consent", "verification": "e2e", "start": "/members/[id]", "requires_auth": true, "steps": ["Enter 'Bandscheibenvorfall 2023' in the health questionnaire without ticking 'Einwilligung liegt vor'", "Click 'Speichern'"], "expected": ["Error 'Ohne Einwilligung nicht speicherbar' is visible", "After reload the entry is not stored"]}
+     ]},
+    {"id": "day-passes", "name": "Tageskarten & Probetraining", "tier": "pro",
+     "features": ["Probetraining online buchen", "Tageskarte online kaufen (Stripe) mit QR-Code für einen Tag"],
+     "criteria": [
+       {"title": "A bought day pass checks in only on its day", "verification": "e2e", "start": "/day-pass", "requires_auth": false, "steps": ["Buy a day pass for today with the Stripe test card", "Scan its QR code at /check-in today", "Scan it again tomorrow"], "expected": ["Today the screen shows 'Tageskarte gültig'", "Tomorrow the screen shows 'Tageskarte abgelaufen'"]}
+     ]},
+    {"id": "reports", "name": "Auswertungen", "tier": "pro",
+     "features": ["Aktive Mitglieder, Zugänge, Kündigungen je Monat", "Kursauslastung je Kurs und Trainer", "Rücklastschriftquote und offene Beträge"],
+     "criteria": [
+       {"title": "Dashboard and reports show the same 'Aktive Mitglieder (heute)'", "verification": "e2e", "start": "/reports", "requires_auth": true, "steps": ["Seed 120 contracts: 100 active, 8 paused, 12 ended", "Open /dashboard and /reports"], "expected": ["Both pages show 'Aktive Mitglieder (heute)' with '108'"]}
+     ]},
+    {"id": "multi-location", "name": "Mehrere Studios", "tier": "enterprise",
+     "features": ["Studios mit eigenem Kursplan, Team und Öffnungszeiten", "Tarife mit Zugang zu einem oder allen Studios", "Auswertungen je Studio"],
+     "criteria": [
+       {"title": "A single-studio tariff is refused at another studio", "verification": "e2e", "start": "/check-in", "requires_auth": true, "steps": ["Tom has tariff 'Flex 12 – nur Mitte'", "Scan Tom's QR code at studio 'Nord'"], "expected": ["The screen shows 'Tarif gilt nur im Studio Mitte'"]}
+     ]},
+    {"id": "access-control", "name": "Zutrittskontrolle", "tier": "enterprise",
+     "features": ["Drehkreuz oder Türöffner per Schnittstelle des Herstellers", "Öffnen nur bei aktivem Vertrag", "Protokoll der Zutritte mit Löschfrist"],
+     "criteria": [
+       {"title": "The door opens only for an active contract", "verification": "api", "steps": ["POST a check-in for Tom (active) to /api/access/door-1", "POST a check-in for Lisa (blocked) to /api/access/door-1"], "expected": ["Tom's request returns 'open' and the door simulator logs an opening", "Lisa's request returns 'denied' and the door stays closed"]}
+     ]}
+  ],
+  "metrics": [
+    {"id": "active_members", "tier": "mvp", "label": "Aktive Mitglieder (heute)", "unit": "Anzahl", "definition": "Verträge, die heute laufen, inkl. ruhender; ohne beendete", "period": "Heute", "shown_on": ["/dashboard", "/reports"]},
+    {"id": "check_ins_today", "tier": "mvp", "label": "Check-ins (heute)", "unit": "Anzahl", "definition": "erfolgreiche Check-ins mit Datum heute", "period": "Heute", "shown_on": ["/dashboard", "/check-in/today"]},
+    {"id": "churn_rate", "tier": "pro", "label": "Kündigungsquote (letzter Monat)", "unit": "%", "definition": "im Vormonat beendete Verträge / aktive Verträge am Monatsanfang", "period": "letzter Monat", "shown_on": ["/reports"]},
+    {"id": "course_utilization", "tier": "pro", "label": "Kursauslastung (diese Woche)", "unit": "%", "definition": "gebuchte Plätze / Kapazität aller nicht ausgefallenen Kurse der laufenden Woche", "period": "Diese Woche", "shown_on": ["/reports"]},
+    {"id": "return_rate", "tier": "pro", "label": "Rücklastschriftquote (letzter Einzug)", "unit": "%", "definition": "zurückgegebene / eingezogene Lastschriften des letzten Sammeleinzugs", "period": "letzter Einzug", "shown_on": ["/admin/collections", "/reports"]}
+  ],
+  "compliance": [
+    {"rule": "Erstlaufzeit höchstens 2 Jahre; stillschweigende Verlängerung nur auf unbestimmte Zeit mit Kündigungsfrist von höchstens einem Monat", "source": "§ 309 Nr. 9 BGB", "tier": "mvp"},
+    {"rule": "Online abschließbare Verträge brauchen die Kündigungsschaltfläche 'Verträge hier kündigen' mit Bestätigungsseite, Button 'jetzt kündigen' und sofortiger Bestätigung in Textform", "source": "§ 312k BGB", "tier": "mvp"},
+    {"rule": "Bestellbutton 'zahlungspflichtig bestellen' oder gleich eindeutig; Preis, Laufzeit und Kündigungsbedingungen unmittelbar davor", "source": "§ 312j Abs. 2 und 3 BGB", "tier": "mvp"},
+    {"rule": "Außerordentliche Kündigung aus wichtigem Grund (z. B. dauerhafte Erkrankung) ist immer möglich", "source": "§ 314 BGB", "tier": "mvp"},
+    {"rule": "SEPA-Lastschrift nur mit schriftlichem oder elektronisch erteiltem Mandat; Erstattungsanspruch des Zahlers 8 Wochen", "source": "Art. 5 VO (EU) Nr. 260/2012; § 675x BGB", "tier": "mvp", "scope": "software"},
+    {"rule": "Gesundheitsfragebögen und Atteste sind Gesundheitsdaten — nur mit ausdrücklicher Einwilligung bzw. zur Prüfung einer Kündigung, getrennt und zugriffsbeschränkt", "source": "Art. 9 DSGVO", "tier": "mvp"},
+    {"rule": "Videoüberwachung von Trainingsflächen nur mit ausgeschildertem Hinweis und berechtigtem Interesse, nie in Umkleiden", "source": "§ 4 BDSG; Art. 6 Abs. 1 Buchst. f DSGVO", "tier": "pro"},
+    {"rule": "Pauschale Rücklastschriftgebühren nur in Höhe des tatsächlichen Schadens", "source": "§ 309 Nr. 5 BGB", "tier": "pro"},
+    {"rule": "Höchstarbeitszeit und Ruhezeiten im Dienstplan", "source": "§§ 3, 5 ArbZG", "tier": "pro", "scope": "software"}
+  ],
+  "integrations": {
+    "connectable": ["Zahlungsdienstleister für SEPA-Lastschrift und Karte (z. B. Stripe, GoCardless)", "Bank per EBICS oder pain.008-Datei für den Sammeleinzug", "Zutrittssysteme mit API (Drehkreuz, Türöffner)", "E-Mail (SMTP) und Push für Kursbestätigungen", "Firmenfitness-Anbieter (z. B. Urban Sports Club, EGYM Wellpass) nur über deren Partner-Check-in-API"],
+    "export_only": ["DATEV — Beitragseinnahmen als Buchungsstapel", "Mitgliederliste als CSV beim Systemwechsel"],
+    "not_possible": ["Krankenkassen-Zuschüsse direkt abrechnen — Präventionskurse brauchen eine Zertifizierung der ZPP; die App liefert nur Teilnahmebescheinigungen", "Bonitätsprüfung ohne Vertrag mit einer Auskunftei"]
+  },
+  "non_functional": [
+    {"tier": "mvp", "text": "Check-in antwortet in unter einer Sekunde und funktioniert bei kurzem Internetausfall mit lokal zwischengespeicherten Statuswerten"},
+    {"tier": "mvp", "text": "IBAN wird verschlüsselt gespeichert und in der Oberfläche bis auf die letzten 4 Stellen maskiert"},
+    {"tier": "mvp", "text": "Kündigungsseite ist ohne Login, ohne Umweg und dauerhaft erreichbar (Link in jedem Footer)"},
+    {"tier": "mvp", "text": "Kursbuchung serverseitig gegen Überbuchung gesperrt"},
+    {"tier": "pro", "text": "Zutrittsprotokolle werden nach einer einstellbaren Frist (Standard 3 Monate) gelöscht"}
+  ],
+  "production_dependencies": {"mvp": ["email"], "pro": ["email", "stripe"], "enterprise": ["email", "stripe"]},
+  "pages": {"mvp": ["/login", "/dashboard", "/join", "/kuendigen", "/members", "/members/[id]", "/check-in", "/check-in/today", "/courses", "/my", "/admin/plans", "/admin/collections", "/admin/courses", "/settings/users"], "pro": ["/admin/staff", "/day-pass", "/reports"], "enterprise": ["/admin/locations", "/admin/access"]},
+  "website": {
+    "summary": "Studiowebseite: Tarife mit allen Kosten, Kursplan live, Probetraining, Studio und Trainer, Online-Mitgliedschaft und Kündigungsbutton.",
+    "design": {"palette": "Studiofarbe als kräftiger Akzent auf Graphit oder hellem Grau; eigene Fotos von Fläche und Kursen", "signature_ideas": ["Tarifvergleich mit Monatsbeitrag, Aufnahmegebühr und Laufzeit ohne Sternchen", "Kursplan der Woche mit Filter nach Kursart und freier Platzzahl", "Probetraining-Button immer sichtbar auf dem Handy"], "references": ["John Reed", "Barry's", "Eversports (Kursplan)"], "avoid": ["Preise nur mit Sternchen und Fußnote", "Stockfotos statt eigener Fläche", "Kündigung nur per Brief"]},
+    "page_map": {"/leistungen": "/tarife", "/kontakt": "/probetraining", "/referenzen": "/kurse", "/referenzen/[slug]": "/kurse/[slug]", "/blog": "/ratgeber", "/blog/[slug]": "/ratgeber/[slug]"},
+    "exclude": {"case-studies": "Ein Studio zeigt Kurse und Trainer statt Kunden-Referenzen mit Kennzahlen — Modul 'kursplan'"},
+    "pages": {"mvp": ["/tarife", "/probetraining", "/kursplan", "/kuendigen"], "pro": ["/kurse", "/kurse/[slug]", "/trainer"], "enterprise": ["/mitglied-werden"]},
+    "entities": [
+      {"name": "Tariff", "fields": ["name", "monthlyFee", "setupFee", "termMonths", "noticePeriod", "features", "sortOrder"], "tier": "mvp"},
+      {"name": "TrialRequest", "fields": ["date", "time", "name", "email", "phone", "consent", "createdAt"], "tier": "mvp"},
+      {"name": "CourseSlot", "fields": ["course", "weekday", "start", "durationMinutes", "trainer", "room"], "tier": "mvp"},
+      {"name": "CancellationRequest", "fields": ["name", "memberNumber", "email", "type(ordinary|extraordinary)", "reason", "endDate", "receivedAt"], "tier": "mvp"},
+      {"name": "Course", "fields": ["slug", "name", "description", "level", "photo"], "tier": "pro"},
+      {"name": "Trainer", "fields": ["name", "qualifications", "photo", "courses"], "tier": "pro"}
+    ],
+    "modules": [
+      {"id": "tarife", "name": "Tarife", "tier": "mvp", "features": ["Alle Tarife mit Monatsbeitrag, Aufnahmegebühr, Laufzeit und Kündigungsfrist ohne Sternchen", "Redaktion pflegt Tarife ohne Entwickler"],
+       "criteria": [{"title": "Every tariff shows fee, setup fee, term and notice period", "verification": "e2e", "start": "/tarife", "requires_auth": false, "steps": ["Open /tarife", "Read every tariff card"], "expected": ["Every card shows a monthly fee in the format '39,90 €', the setup fee, the term in months and the notice period"]}]},
+      {"id": "probetraining", "name": "Probetraining", "tier": "mvp", "features": ["Anfrage mit Wunschtermin innerhalb der Öffnungszeiten", "Bestätigung an Interessent und Studio"],
+       "criteria": [{"title": "A trial request mails studio and visitor", "verification": "e2e", "start": "/probetraining", "requires_auth": false, "steps": ["Choose a date next week and '18:00'", "Fill name 'Lena Berg' and e-mail 'lena@example.com'", "Accept the privacy notice and click 'Probetraining anfragen'"], "expected": ["Text 'Danke, Lena' is visible", "Outbox contains a mail to the studio with the date and '18:00'", "Outbox contains a confirmation to lena@example.com"]}]},
+      {"id": "kursplan", "name": "Kursplan", "tier": "mvp", "features": ["Wochenplan mit Kursart, Uhrzeit, Trainer und Raum", "Filter nach Kursart"],
+       "criteria": [{"title": "The course filter shows only the chosen course type", "verification": "e2e", "start": "/kursplan", "requires_auth": false, "steps": ["Open /kursplan", "Choose the filter 'Yoga'"], "expected": ["Every visible slot is a 'Yoga' course", "The number of shown slots decreases"]}]},
+      {"id": "kuendigung", "name": "Kündigungsbutton", "tier": "mvp", "features": ["Link 'Verträge hier kündigen' in jedem Footer", "Bestätigungsseite mit Art, Mitgliedsnummer, E-Mail und Zeitpunkt, Button 'jetzt kündigen'", "Sofortige Eingangsbestätigung per E-Mail"],
+       "criteria": [{"title": "The cancellation button is reachable from every page and confirms instantly", "verification": "e2e", "start": "/", "requires_auth": false, "steps": ["Click 'Verträge hier kündigen' in the footer", "Fill name, member number '1042' and e-mail 'tom@example.com', choose 'ordentlich'", "Click 'jetzt kündigen'"], "expected": ["The page shows date and time of receipt", "Outbox contains a confirmation to tom@example.com with the receipt time", "Outbox contains a mail to the studio with member number '1042'"]}]},
+      {"id": "kurse", "name": "Kurse & Trainer", "tier": "pro", "features": ["Kursseiten mit Beschreibung, Level und Terminen", "Trainerseiten mit Qualifikationen"],
+       "criteria": [{"title": "A course page lists its next dates from the course plan", "verification": "e2e", "start": "/kurse/[slug]", "requires_auth": false, "steps": ["Open the page of 'Yoga'"], "expected": ["The page lists the weekly 'Yoga' slots with weekday, time and trainer from /kursplan"]}]},
+      {"id": "mitglied-werden", "name": "Online Mitglied werden", "tier": "enterprise", "features": ["Vertragsabschluss online mit SEPA-Mandat und Zusammenfassung vor 'zahlungspflichtig abschließen'", "Vertrag als PDF per E-Mail"],
+       "criteria": [{"title": "Online sign-up shows the summary before the payment button", "verification": "e2e", "start": "/mitglied-werden", "requires_auth": false, "steps": ["Choose a tariff, fill personal data and a test IBAN, accept the mandate", "Click 'zahlungspflichtig abschließen'"], "expected": ["Before the button the page shows fee, term and notice period", "Outbox contains the contract PDF"]}]}
+    ],
+    "integrations": {"connectable": ["Kursplan und Buchung aus der Studiosoftware per API oder Widget (nach Einwilligung geladen)", "E-Mail (SMTP)", "Zahlungsdienstleister für SEPA (Testmodus in der Abnahme)"], "export_only": ["Google-Unternehmensprofil — Öffnungszeiten dort manuell gleich halten"], "not_possible": ["Live-Auslastung der Fläche ohne Check-in-System mit API"]}
+  }
+}

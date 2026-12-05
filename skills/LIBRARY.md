@@ -8,8 +8,10 @@ Skills installed elsewhere (personal, project, other plugins) join this library 
 |---|---|---|---|
 | `brain-core` | 1, 7 | memory recall at start, reflection at end (via brain-agent) | always |
 | `collab-protocol` | 1, 2 | Claude/Codex task split; claude-only fallback | always |
+| `craft` | 1, 2, 4, 6 | the working method: understand, decide with a reason, thin slice, evidence, self-review, honest report | always |
 | `cross-agent-sync` | 1, 7 | load shared learnings, promote confirmed ones | always |
 | `domain-blueprints` | 1 | domain knowledge (CRM, shop, …) so short prompts get the full feature set | always |
+| `redesign` | 1 | relaunch of an existing site: crawl, public research with sources, plan with blueprint + CRM, redirects (/oc-redesign, hooks/redesign.py) | always + spec.redesign |
 | `spec-analyzer` | 1 | prompt → spec with acceptance criteria | always |
 | `stack-detector` | 1 | confirm or detect the tech stack | always |
 | `21st-components` | 2, 3 | community UI sections before custom code | web |
@@ -24,9 +26,12 @@ Skills installed elsewhere (personal, project, other plugins) join this library 
 | `os-builder` | 2 | custom Linux OS build | os |
 | `phaser-builder` | 2 | Phaser 3 project (if selected) | game |
 | `threejs-builder` | 2 | Three.js project (if selected) | game |
+| `unslop` | 2, 6 | Damir Sokolovsky's unslop: AI-looking UI into a designed interface — direction, nine passes, slop audit (/unslop) | web |
 | `video-producer` | 2, 3 | cut and encode website videos (hero loop, films) with hooks/video.py when spec.media.videos is set | web + spec.media.videos |
 | `voice-agent` | 2, 3, 4 | phone/voice assistant: telephony, speech, dialogue, handover, test calls (when spec.voice is set) | web + spec.voice |
+| `web-3d` | 2 | 3D on websites: hero, product viewer with AR, configurator, scroll scene, 3D data (Three.js / React Three Fiber, model-viewer), checked by hooks/scene3d.py when spec.media.scenes is set | web + spec.media.scenes |
 | `wordpress-builder` | 2, 4, 6 | WordPress site: block theme from the design brief, site plugin, patterns, privacy, security, WooCommerce (hooks/wp-gate.py) | web + spec.wordpress |
+| `error-monitoring` | 3 | error reporting to a self-hosted GlitchTip: SDK, PII scrubbing, health route, probe, uptime checks, alerts (hooks/monitoring-check.py) | web + spec.monitoring |
 | `live-integrations` | 3 | real e-mail, OAuth, push for production_dependencies | web + spec.production_dependencies |
 | `oc-marketing` | 3 | README, landing page, docs (via marketing-agent) | always |
 | `acceptance-tester` | 4, 6 | Playwright suite from acceptance_criteria | web |

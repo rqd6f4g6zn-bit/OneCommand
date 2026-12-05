@@ -99,7 +99,7 @@ docker-compose up -d
 MIT — see [LICENSE](LICENSE)
 
 ---
-Built with [OneCommand](https://usc-software-ug.de) · USC Software UG
+Built with [OneCommand](https://usc-software-ug.de) · Urban Holding UG
 ```
 
 ## Landing Page Copy (app/page.tsx)

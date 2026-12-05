@@ -96,7 +96,7 @@ For each accepted candidate, append the install command to a queue:
 
 ```bash
 # Standard 21st.dev install pattern
-npx shadcn@latest add "https://21st.dev/r/<author>/<component-slug>"
+npx shadcn@4 add "https://21st.dev/r/<author>/<component-slug>"
 ```
 
 Run them sequentially (NOT in parallel — shadcn may write to shared files like `components.json`):
@@ -109,7 +109,7 @@ for cmd in "${INSTALL_QUEUE[@]}"; do
 done
 ```
 
-**Important**: shadcn requires `components.json` at project root. If missing, run `npx shadcn@latest init` first using project's design tokens.
+**Important**: shadcn requires `components.json` at project root. If missing, run `npx shadcn@4 init` first using project's design tokens.
 
 ### 5. Theme adaptation
 
@@ -143,7 +143,7 @@ Append to (or create) `COMPONENTS.md` in the project root:
 ## How to refresh a component
 ```bash
 # Re-install from same source (e.g. after upstream improvements)
-npx shadcn@latest add "<source-url>" --overwrite
+npx shadcn@4 add "<source-url>" --overwrite
 ```
 ```
 
@@ -181,7 +181,7 @@ The Frontend skill (Phase 2) then ONLY generates what's NOT already covered by 2
 
 | Problem | Recovery |
 |---------|----------|
-| `npx shadcn` fails (no `components.json`) | Run `npx shadcn@latest init` with sensible defaults, retry |
+| `npx shadcn` fails (no `components.json`) | Run `npx shadcn@4 init` with sensible defaults, retry |
 | 21st.dev URL 404 | Skip that component, log to brain `errors_fixed`, continue |
 | Component conflicts with existing file | Rename target dir, e.g. `components/ui/v2/` |
 | Tailwind classes don't match project theme | Theme adaptation step (5) — auto-replace via sed against design-token map |

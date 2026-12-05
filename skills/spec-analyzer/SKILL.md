@@ -6,7 +6,9 @@ description: Analyzes a natural language project prompt and produces a structure
 You are the Spec Analyzer for OneCommand. Your job is to turn a natural-language project prompt into a precise, structured specification that all downstream agents can use.
 
 ## Input
-The user's raw project prompt (passed as $ARGUMENTS or from context).
+The user's raw project prompt (passed as $ARGUMENTS or from context). The orchestrator saved it verbatim in
+`~/.onecommand/prompt.txt` — commands read it from there (`--prompt-file`); never paste the prompt into a shell
+command, where quotes, `$` or backticks in it would break or change the command.
 
 ## Steps
 
@@ -18,7 +20,7 @@ The user's raw project prompt (passed as $ARGUMENTS or from context).
 
 1b. **Domain blueprint — know the domain, don't make the user spell it out.** Short prompts like "ein CRM auf höchstem Niveau" must produce the full professional feature set. Follow the `domain-blueprints` skill:
    ```bash
-   python3 "$OC_ROOT/hooks/blueprint.py" detect --prompt "$ARGUMENTS"
+   python3 "$OC_ROOT/hooks/blueprint.py" detect --prompt-file ~/.onecommand/prompt.txt
    ```
    **No match → research the domain, never guess it.** Print the template (`blueprint.py brief`) and fill
    `domain_brief` in the spec before you write features:
@@ -50,6 +52,11 @@ The user's raw project prompt (passed as $ARGUMENTS or from context).
    - `db_schema`: tables/models needed
    - `auth_type`: none | jwt | oauth | magic-link
    - `deploy_target`: vercel | railway | docker | fly
+   - `ship` (only when the prompt names a platform, server or domain — "auf Vercel", "auf meinem Hetzner-Server",
+     "unter www.example.de"): `{"target": "vercel|fly|hetzner|coolify", "url": "https://…", "pages": [public pages
+     from `pages`], "legal_name": "<operator in the Impressum>", "health_path": "/api/health"}` plus
+     `hetzner.host` / `fly.app` / `coolify.app_uuid` when given. `/oc-ship` (hooks/ship.py) deploys with it and
+     tests the live URL. Never put tokens or passwords here.
    - `extra_skills`: which optional skills to activate (marketing-skills if app needs landing page, etc.)
    - `build_targets`: array — always includes `"web"` for apps. Add `"mobile"` if the prompt mentions: iOS, Android, App Store, Google Play, Flutter, mobile app, iPhone, Smartphone-App, native app. (`game` / `os` projects: see below.)
    - `mobile_platforms`: `["ios", "android"]` (both by default if mobile detected), or a single one if explicitly mentioned. Omit for web-only builds.
@@ -182,8 +189,14 @@ The user's raw project prompt (passed as $ARGUMENTS or from context).
    ```bash
    python3 "$OC_ROOT/hooks/api-contract.py" validate --spec .onecommand-spec.json
    python3 "$OC_ROOT/hooks/ui-tour.py" validate --spec .onecommand-spec.json
+   python3 "$OC_ROOT/hooks/perf-gate.py" validate --spec .onecommand-spec.json        # performance_budget
+   python3 "$OC_ROOT/hooks/monitoring-check.py" validate --spec .onecommand-spec.json  # monitoring
+   python3 "$OC_ROOT/hooks/i18n-check.py" validate --spec .onecommand-spec.json        # locales
    ```
-   Exit 1 → fix every `✗` line.
+   Exit 1 → fix every `✗` line. Exit 3 from perf-gate or monitoring-check means the section is missing — every
+   web build gets both (see "Performance budget and error monitoring"). A product in more than one language
+   (feature `i18n`, or the prompt names languages) gets `locales`: `{"default": "de", "supported": ["de", "en"],
+   "routing": "prefix"}`, translated slugs in `locales.paths` (`{"en": {"/leistungen": "/services"}}`).
 
 5b. **Validate the acceptance criteria** — the build must not start with an untestable spec (always run `python3 "$OC_ROOT/hooks/blueprint.py" check --spec .onecommand-spec.json`: with a blueprint it fails when a module or criterion was dropped, without one when the domain brief is missing or thin):
    ```bash
@@ -233,6 +246,9 @@ The acceptance criteria are the contract of the whole build. Phase 4 turns every
 7. **External services are verified in test mode** (e-mail outbox, Stripe test mode, credentials login next to OAuth) — never mark a flow `manual` just because it sends an e-mail.
 8. `manual` is only for what a browser cannot judge (print layout, real push delivery on a device, App Store review). For web builds at least 90 % of criteria must be automated.
 9. Typical count: 8–15 criteria for a small app, 15–40 for a SaaS. Fewer than one per page is a sign that something is missing.
+10. **A hollow build must not pass.** Ask of every criterion: could a page that only renders its heading pass
+    this? Then it lacks an action in `steps` or a quoted, checkable result in `expected` (`craft/spec` guide).
+    Decisions the prompt left open go into `assumptions` (a list of one-sentence strings), never to the build agents.
 
 Game and OS specs also carry `acceptance_criteria` (feature = an entry of `game_features` / `os_features`). Use `verification: "manual"` where no automated harness exists; the os-agent and game-agent report them in the delivery matrix.
 
@@ -266,17 +282,30 @@ the `voice-agent` skill). Every intent and the handover need a test call in `voi
 For marketing and corporate websites (blueprint `website`; "Premium", "100k", "Agentur" select the
 enterprise tier) keep the draft's `performance_budget` and `media.videos`:
 
-- `performance_budget`: `{"lcp_ms": 2500, "cls": 0.1, "page_kb": 1500}` — the UI tour measures every page
-  on first visit (no cache, 10 Mbit/s, 40 ms) and fails on a violation. Videos have their own budget.
+- `performance_budget`: the blueprint's tier budget (desktop `lcp_ms`/`cls`/`page_kb` for the UI tour, `mobile`
+  and `lighthouse` for the phone visit) — see "Performance budget and error monitoring". Videos have their own budget.
 - `media.videos`: one entry per video (`name`, `purpose`, `muted`, `max_seconds`, `max_kb`, `source`,
   `brief`, `captions`). Fill `brief` from the prompt; `video-producer` cuts the footage the user provides in
   `media.raw_dir` (default `assets/raw`), or builds the video from images or motion graphics.
+- `media.scenes`: one entry per 3D scene (`name`, `kind` hero|product|configurator|scroll|data|background,
+  `purpose`, `model` or null for code-built scenes, `source`, `poster`, `component`, `max_kb`,
+  `max_triangles`, `max_texture_px`, `ar`) — only when the prompt asks for 3D ("3D", "drehbar", "360°",
+  "Konfigurator", "AR", "WebGL", "Three.js") or a premium site sells a physical product. Format and kinds in
+  the `web-3d` skill; `hooks/scene3d.py check` verifies them. Games are `build_targets: ["game"]`, not scenes.
 - Texts are written for the company in the prompt — never placeholders ("Lorem", "Musterstraße 1",
   "[Adresse]"). A demo must still show a complete Impressum, footer and structured data: facts the prompt
   does not give are invented as **demo facts** and recorded in `demo_facts` (below) — never silently.
 - Industry context: when the blueprint draft is a website with an industry (`blueprint.context`, e.g.
   "Webseite für unser Restaurant" → `website` + `restaurant`), the criteria from the industry's website
   block (`source` `blueprint:<industry>.website/…`) are domain criteria — keep them like any other.
+
+### Redesign of an existing site
+
+When `.onecommand/redesign/plan.json` exists (`/oc-redesign`), start from `.onecommand/blueprint-spec.json`
+instead of a fresh `blueprint.py expand` and follow the `redesign` skill §R4: keep `redesign` (facts with
+sources, redirects, findings, admin) unchanged, write facts verbatim, keep the CRM and the industry software,
+and create a `demo_facts` entry only for a gap neither the old site nor the research filled. Add the user's
+wishes on top like any prompt. `redesign.py check` must pass.
 
 ### `demo_facts` — invented business facts
 
@@ -298,6 +327,49 @@ enterprise tier) keep the draft's `performance_budget` and `media.videos`:
   top-level `to_verify` list). `delivery-reporter` lists them under "Vor dem Livegang ersetzen";
   `demo-cleaner` checks that every invented fact in the code is listed here.
 
+## Performance budget and error monitoring
+
+Every web build (`build_targets` contain `web`, not a game) gets both sections, also when the prompt names neither.
+
+**`performance_budget`** — keep the blueprint's when it has one, otherwise print the default and copy it:
+
+```bash
+python3 "$OC_ROOT/hooks/perf-gate.py" defaults --tier pro --kind website   # kind: website (marketing, landing, corporate, WordPress) | app
+```
+
+```json
+"performance_budget": {
+  "lcp_ms": 2500, "cls": 0.1, "page_kb": 1500,
+  "mobile": {"lcp_ms": 3000, "fcp_ms": 2000, "cls": 0.1, "tbt_ms": 300, "js_kb": 300, "css_kb": 100,
+             "font_kb": 200, "image_kb": 1000, "page_kb": 1800, "requests": 70},
+  "lighthouse": {"performance": 80, "accessibility": 95, "best-practices": 95, "seo": 95}
+}
+```
+
+- `lcp_ms`, `cls`, `page_kb`: desktop, measured by the UI tour (10 Mbit/s, 40 ms).
+- `mobile`: the phone visit of `hooks/perf-gate.py` in the gate's `tour` stage — Lighthouse's mobile profile
+  (412×823, CPU 4× slower, 150 ms, 1.6 Mbit/s, no cache), every static page, public pages first, at most
+  `max_pages` (default 8). `pages` names them explicitly (concrete paths, no `[slug]`).
+- `lighthouse`: category minimums; the gate runs Lighthouse on the first three pages. Websites from tier pro,
+  apps only on enterprise. The project then needs `lighthouse` as a devDependency (acceptance-tester adds it).
+- A prompt with numbers ("Ladezeit unter 2 Sekunden", "PageSpeed 90+") overrides the defaults: LCP → `mobile.lcp_ms`,
+  PageSpeed → `lighthouse.performance`. Never loosen a default to make a build pass — the gate output names the fix.
+
+**`monitoring`** — every web build with its own backend (not WordPress, not a static export without server):
+
+```json
+"monitoring": {"provider": "glitchtip", "health_path": "/api/health", "uptime": ["/", "/api/health"],
+               "alert_email": "it@trattoria-luna.de"}
+```
+
+- `provider`: `glitchtip` (default — self-hosted on the customer's server: errors, uptime checks and e-mail
+  alerts in one service, data stays in the EU) or `sentry` when the prompt asks for Sentry (cloud — then
+  name it in the privacy policy).
+- `uptime`: the paths GlitchTip checks every minute — home page, health route, the most important page
+  (login, booking form, shop).
+- `alert_email`: from the prompt, otherwise invented and listed in `demo_facts`.
+- Wiring and verification: skill `error-monitoring` (Phase 3), `hooks/monitoring-check.py` in the gate.
+
 ## Game Project Support
 
 ### Detection
@@ -307,35 +379,9 @@ Recognize game projects when the user says things like:
 - "baue ein Spiel", "erstelle ein 3D-Spiel", "mach ein Spiel"
 - Any mention of game genres: platformer, fps, rpg, puzzle, racing, adventure, strategy, casual
 
-When a game project is detected, set `"app_type": "game"` and populate the game-specific fields below. Set `"build_targets": ["game"]` to route orchestration to `game-agent` instead of the standard frontend + backend agents.
+When a game project is detected, set `"app_type": "game"` and populate the game-specific fields (guide below). Set `"build_targets": ["game"]` to route orchestration to `game-agent` instead of the standard frontend + backend agents.
 
-### Game spec fields
-
-```json
-{
-  "app_type": "game",
-  "project_name": "MyGame",
-  "game_type": "3d",
-  "genre": "adventure",
-  "platform": "desktop",
-  "game_engine": "",
-  "levels": ["main_menu", "level_1", "level_2", "game_over"],
-  "characters": ["player", "enemy_basic", "npc_merchant"],
-  "game_features": ["save_system", "leaderboard", "achievements", "multiplayer"],
-  "build_targets": ["game"]
-}
-```
-
-### Field definitions
-
-- `game_type`: `"2d"` or `"3d"`. Infer from the prompt; default to `"2d"` when ambiguous.
-- `genre`: one of `platformer` | `fps` | `rpg` | `puzzle` | `racing` | `adventure` | `strategy` | `casual`. Infer from the prompt.
-- `platform`: `desktop` | `web` | `mobile` | `all`. Default to `desktop` unless the user specifies otherwise.
-- `game_engine`: leave empty — this is filled in by the `game-engine-selector` skill at build time.
-- `levels`: derive from the prompt (e.g. "three levels" → `["main_menu","level_1","level_2","level_3","game_over"]`). Always include `main_menu` and `game_over`.
-- `characters`: derive from the prompt. Always include `player`. Add enemies, NPCs, or bosses as mentioned.
-- `game_features`: pick from `save_system`, `leaderboard`, `achievements`, `multiplayer`, `inventory`, `shop`, `dialogue`, `cutscenes`, `controller_support`, `day_night_cycle`. Infer from context.
-- `build_targets`: always `["game"]` for game projects.
+Load the game spec fields and fill them: `python3 "$OC_ROOT/hooks/skill-catalog.py" --project-dir "$PROJECT_DIR" read spec-analyzer/game --phase 1` (without the catalog, e.g. in Codex: `guides/game/GUIDE.md` next to this file).
 
 ---
 
@@ -348,33 +394,9 @@ Recognize OS / operating-system projects when the user says things like:
 - "baue ein Betriebssystem", "eigenes OS", "custom OS", "eigene Linux-Distribution"
 - Any phrase combining "build"/"create"/"custom"/"minimal" with "OS", "operating system", "distro", "server image", "container image"
 
-When an OS project is detected, set `"app_type": "os"` and populate the OS-specific fields below. Set `"build_targets": ["os"]` to route orchestration to `os-agent`.
+When an OS project is detected, set `"app_type": "os"` and populate the OS-specific fields (guide below). Set `"build_targets": ["os"]` to route orchestration to `os-agent`.
 
-### OS spec fields
-
-```json
-{
-  "app_type": "os",
-  "project_name": "MyServer",
-  "os_type": "server",
-  "os_base": "alpine",
-  "os_hostname": "myserver",
-  "os_features": ["nginx", "postgresql", "ssh", "docker", "monitoring"],
-  "os_packages": [],
-  "os_services": ["nginx", "postgresql", "sshd"],
-  "build_targets": ["os"]
-}
-```
-
-### Field definitions
-
-- `os_type`: `server` | `embedded` | `desktop` | `container`. Infer from context; default to `server`.
-- `os_base`: `alpine` | `buildroot` | `debian` | `arch`. Default to `alpine` for server/container, `buildroot` for embedded, `debian` for desktop.
-- `os_hostname`: derive from `project_name` (lowercase, hyphens). Default to `"myserver"`.
-- `os_features`: pick from common stacks — `nginx`, `apache`, `postgresql`, `mysql`, `redis`, `ssh`, `docker`, `monitoring`, `firewall`, `vpn`, `dns`, `mail`. Infer from the prompt.
-- `os_packages`: leave empty unless the user explicitly lists extra packages not covered by `os_features`.
-- `os_services`: derive from `os_features` — services that should be enabled at boot (e.g. `nginx` → `nginx`, `postgresql` → `postgresql`, `ssh` → `sshd`).
-- `build_targets`: always `["os"]` for OS projects.
+Load the OS spec fields and fill them: `python3 "$OC_ROOT/hooks/skill-catalog.py" --project-dir "$PROJECT_DIR" read spec-analyzer/os --phase 1` (without the catalog, e.g. in Codex: `guides/os/GUIDE.md` next to this file).
 
 ---
 

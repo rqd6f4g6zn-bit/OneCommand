@@ -185,9 +185,14 @@ def validate(spec: dict[str, Any]) -> list[str]:
         errors.append("demo.seed_command is empty")
     budget = spec.get("performance_budget")
     if budget is not None:
-        if not isinstance(budget, dict) or not budget or set(budget) - {"lcp_ms", "cls", "page_kb"}:
-            errors.append("performance_budget takes lcp_ms, cls and/or page_kb, e.g. {\"lcp_ms\": 2500, \"cls\": 0.1, \"page_kb\": 1500}")
-        elif any(not isinstance(v, (int, float)) or v < 0 for v in budget.values()):
+        # lcp_ms, cls, page_kb: the tour's desktop budget. mobile, lighthouse, pages, max_pages: the phone visit
+        # (hooks/perf-gate.py validates those).
+        desktop = {k: v for k, v in budget.items() if k in ("lcp_ms", "cls", "page_kb")} if isinstance(budget, dict) else {}
+        if not isinstance(budget, dict) or not budget or set(budget) - {"lcp_ms", "cls", "page_kb", "mobile", "lighthouse",
+                                                                         "pages", "max_pages"}:
+            errors.append("performance_budget takes lcp_ms, cls and/or page_kb (desktop, UI tour) and mobile, lighthouse, "
+                          "pages, max_pages (phone visit, perf-gate.py), e.g. {\"lcp_ms\": 2500, \"cls\": 0.1, \"page_kb\": 1500}")
+        elif any(not isinstance(v, (int, float)) or v < 0 for v in desktop.values()):
             errors.append("performance_budget values must be non-negative numbers")
     return errors
 
@@ -691,7 +696,8 @@ async function tour(acct, vp, pages) {
 }
 
 // --lang: native controls (date fields, number formats) follow the browser process locale, not the context's.
-const browser = await chromium.launch({ args: [`--lang=${cfg.locale}`] });
+// SwiftShader gives headless Chromium WebGL, so 3D scenes render in the screenshots instead of their fallback.
+const browser = await chromium.launch({ args: [`--lang=${cfg.locale}`, '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 try {
   if (cfg.anonymous.static.length || cfg.anonymous.dynamic.length) {
     await tour(null, cfg.desktop, cfg.anonymous);
@@ -835,7 +841,7 @@ def write_reports(out_dir: Path, spec: dict[str, Any], data: dict[str, Any], blo
         md.append(f"| {v.get('role') or v.get('account') or 'anonymous'} | {v['viewport']} | {v['path']} | "
                   f"{v.get('status', '—')} | {perf.get('lcp_ms', '—')} | {perf.get('cls', '—')} | "
                   f"{perf.get('page_kb', '—')} | {v.get('screenshot', '—')} |")
-    md += ["", "---", "*OneCommand UI-Rundgang · USC Software UG · usc-software-ug.de*"]
+    md += ["", "---", "*OneCommand UI-Rundgang · Urban Holding UG · usc-software-ug.de*"]
     (out_dir / "report.md").write_text("\n".join(md) + "\n", encoding="utf-8")
 
     # Review list: everything the first account and anonymous visitors see (desktop + mobile),

@@ -1,0 +1,167 @@
+{
+  "id": "club",
+  "name": "Verein",
+  "kind": "industry",
+  "version": 1,
+  "ui_language": "de",
+  "aliases": ["verein", "vereine", "vereins", "vereinsverwaltung", "vereinssoftware", "vereins-software", "vereinsmanagement", "vereinsverwaltungssoftware", "sportverein", "fußballverein", "turnverein", "musikverein", "schützenverein", "förderverein", "kulturverein", "e.v.", "eingetragener verein", "mitgliederverwaltung", "mitgliedsbeiträge", "beitragsverwaltung", "beitragseinzug", "zuwendungsbestätigung", "spendenquittung", "club management", "membership management"],
+  "summary": "Mitgliederverwaltung mit Online-Aufnahmeantrag und Abteilungen, Beiträge per SEPA-Sammeleinzug, Spenden mit Zuwendungsbestätigung nach amtlichem Muster, Mitgliederversammlung mit fristgerechter Einladung, Abstimmung und Protokoll, Training und Anwesenheit, Hallenbelegung, Kassenbuch nach Sphären und Übungsleiterpauschalen.",
+  "design": {"personality": ["gemeinschaftlich", "übersichtlich", "bodenständig"], "typefaces": {"display": "Bricolage Grotesque", "text": "Atkinson Hyperlegible"}, "palette": "die Vereinsfarbe als Marke auf hellem Grau; Abteilungen mit je einer gedämpften Nebenfarbe; große Schrift und hohe Kontraste, weil viele Ehrenamtliche ältere Geräte nutzen", "density": "comfortable", "signature_ideas": ["Mitgliederliste mit Abteilungs-Chips, Beitragsstatus und Eintrittsjahr; Filter in einem Klick ('Jugend, Beitrag offen')", "Einzugslauf als Vorschau: Anzahl, Summe, Mandate ohne Unterschrift — erst dann die Datei", "Versammlungsseite mit Countdown der Einladungsfrist aus der Satzung und Liste der fristgerecht Eingeladenen"], "references": ["easyVerein", "Campai", "ClubDesk"], "avoid": ["Vereinswappen als riesiges Hintergrundbild", "Fachbegriffe der Buchhaltung ohne Erklärung für ehrenamtliche Kassierer", "kleine Schrift und graue Hinweise mit geringem Kontrast", "Stockfotos jubelnder Sportler statt eigener Bilder"]},
+  "roles": [
+    {"id": "admin", "name": "Vorstand", "can": "alles inkl. Satzungsfristen, Beiträge, Rollen, Versammlungen und Finanzen"},
+    {"id": "treasurer", "name": "Kassenwart", "can": "Beiträge, Lastschriften, Spenden, Zuwendungsbestätigungen, Kassenbuch"},
+    {"id": "section-lead", "name": "Abteilungsleiter / Übungsleiter", "can": "Mitglieder der eigenen Abteilung sehen (ohne Bankdaten), Training und Anwesenheit, Rundmails an die Abteilung", "tier": "pro"},
+    {"id": "member", "name": "Mitglied", "can": "eigene Daten und Beiträge sehen und ändern, Versammlungsunterlagen, Hallenzeiten"}
+  ],
+  "entities": [
+    {"name": "User", "fields": ["name", "email", "role", "memberId", "sectionIds", "active"], "tier": "mvp"},
+    {"name": "Club", "fields": ["name", "registerCourt", "registerNumber", "taxOffice", "taxNumber", "exemptionNoticeDate", "creditorId", "bylawsInviteDays", "bylawsInviteForm(email|letter|both)"], "tier": "mvp"},
+    {"name": "Section", "fields": ["name", "leadUserId", "extraFee"], "tier": "mvp"},
+    {"name": "Member", "fields": ["memberNumber", "name", "birthDate", "address", "email", "phone", "joinedAt", "leftAt", "status(applicant|active|passive|honorary|left)", "sectionIds", "feeCategoryId", "guardianName", "photoConsentAt", "deleteAfter"], "tier": "mvp"},
+    {"name": "Application", "fields": ["data", "guardianConsent", "bylawsAccepted", "privacyAccepted", "sepaMandate", "status(new|accepted|rejected)", "decidedAt"], "tier": "mvp"},
+    {"name": "FeeCategory", "fields": ["name", "amount", "interval(monthly|quarterly|yearly)", "ageFrom", "ageTo"], "tier": "mvp"},
+    {"name": "SepaMandate", "fields": ["memberId", "mandateReference", "iban", "accountHolder", "signedAt", "status(active|revoked)"], "tier": "mvp"},
+    {"name": "FeeCharge", "fields": ["memberId", "period", "amount", "dueDate", "status(planned|collected|returned|paid_manually)"], "tier": "mvp"},
+    {"name": "Donation", "fields": ["donorName", "donorAddress", "amount", "date", "type(money|in_kind)", "purpose", "receiptNumber", "receiptIssuedAt"], "tier": "mvp"},
+    {"name": "Meeting", "fields": ["type(ordinary|extraordinary)", "date", "location", "online", "agenda", "invitedAt", "protocol", "minutesSignedBy"], "tier": "mvp"},
+    {"name": "Resolution", "fields": ["meetingId", "agendaItem", "text", "yes", "no", "abstain", "majorityRequired", "passed"], "tier": "mvp"},
+    {"name": "TrainingSession", "fields": ["sectionId", "date", "start", "end", "facility", "coachUserId"], "tier": "pro"},
+    {"name": "Attendance", "fields": ["sessionId", "memberId", "present"], "tier": "pro"},
+    {"name": "Facility", "fields": ["name", "capacity", "bookableBy"], "tier": "pro"},
+    {"name": "FacilityBooking", "fields": ["facilityId", "sectionId", "start", "end", "recurring"], "tier": "pro"},
+    {"name": "LedgerEntry", "fields": ["date", "amount", "account", "sphere(ideell|vermoegensverwaltung|zweckbetrieb|wirtschaftlich)", "receiptRef", "text"], "tier": "pro"},
+    {"name": "VolunteerPayment", "fields": ["userId", "year", "type(uebungsleiter|ehrenamt)", "amount"], "tier": "pro"},
+    {"name": "Certificate", "fields": ["userId", "type(fuehrungszeugnis|first_aid|license)", "checkedAt", "validUntil"], "tier": "pro"}
+  ],
+  "modules": [
+    {"id": "auth", "name": "Anmeldung & Rollen", "tier": "mvp",
+     "features": ["Login für Vorstand, Kassenwart, Abteilungsleiter und Mitglieder", "Abteilungsleiter sehen nur ihre Abteilung und keine Bankdaten", "Mitglieder sehen nur ihre eigenen Daten"],
+     "criteria": [
+       {"title": "Unauthenticated access to /members redirects to /login", "verification": "e2e", "start": "/members", "requires_auth": false, "steps": ["Open /members without a session"], "expected": ["URL is /login"]},
+       {"title": "A section lead sees no IBAN and no other section", "verification": "api", "steps": ["Log in as Abteilungsleiter of 'Fußball'", "GET /api/members?section=Tennis", "GET a member of 'Fußball'"], "expected": ["The first request returns 403", "The member record of 'Fußball' contains no IBAN"]}
+     ]},
+    {"id": "members", "name": "Mitglieder & Aufnahme", "tier": "mvp",
+     "features": ["Online-Aufnahmeantrag mit Satzung, Datenschutz und SEPA-Mandat; bei Minderjährigen Zustimmung der Erziehungsberechtigten", "Vorstand nimmt auf oder lehnt ab, Mitgliedsnummer fortlaufend", "Abteilungen, Status aktiv/passiv/Ehrenmitglied, Austritt mit Datum", "Daten ausgetretener Mitglieder nach Ablauf der Aufbewahrungsfrist löschen"],
+     "criteria": [
+       {"title": "An online application becomes a member with number after acceptance", "verification": "e2e", "start": "/join", "requires_auth": false, "steps": ["Fill name 'Paul Krüger', birth date, address, section 'Fußball', fee 'Erwachsene', IBAN DE89370400440532013000", "Accept bylaws, privacy notice and SEPA mandate, click 'Antrag absenden'", "As Vorstand open /members/applications and click 'Aufnehmen'"], "expected": ["Applicant sees 'Antrag eingegangen'", "Paul is listed in /members with the next free member number and section 'Fußball'", "Outbox contains a welcome mail with member number and mandate reference"]},
+       {"title": "A minor's application needs the guardian's consent", "verification": "e2e", "start": "/join", "requires_auth": false, "steps": ["Fill a birth date 12 years ago and leave 'Erziehungsberechtigte' empty", "Click 'Antrag absenden'"], "expected": ["Error 'Zustimmung der Erziehungsberechtigten erforderlich' is visible", "No application is stored"]}
+     ]},
+    {"id": "fees", "name": "Beiträge & SEPA-Einzug", "tier": "mvp",
+     "features": ["Beitragsarten nach Alter und Status, Abteilungszuschläge", "Einzugslauf mit Vorschau (Anzahl, Summe, fehlende Mandate) und pain.008-Datei", "Vorabankündigung an jedes Mitglied", "Rücklastschriften und Barzahler als offene Posten"],
+     "criteria": [
+       {"title": "The collection preview lists members without mandate and the file contains only valid ones", "verification": "e2e", "start": "/finance/collections", "requires_auth": true, "steps": ["Seed 40 active members: 38 with mandate, 2 without; 3 passive members pay 24,00 €, the rest 120,00 € per year", "Open /finance/collections and click 'Jahreseinzug vorbereiten'"], "expected": ["Preview shows '38 Lastschriften' with the correct sum and names the 2 members without mandate", "The downloaded pain.008 file contains 38 transactions with mandate references", "Each of the 38 members received a pre-notification"]}
+     ]},
+    {"id": "donations", "name": "Spenden & Zuwendungsbestätigungen", "tier": "mvp",
+     "features": ["Geld- und Sachspenden erfassen", "Zuwendungsbestätigung nach amtlichem Muster mit Freistellungsbescheid-Datum, als PDF", "Sammelbestätigung für das Jahr", "Vereinfachter Nachweis bis 300 € wird angeboten"],
+     "criteria": [
+       {"title": "A donation receipt follows the official template and carries the exemption notice", "verification": "e2e", "start": "/finance/donations", "requires_auth": true, "steps": ["Club exemption notice dated 12.03.2025 is set in /settings/club", "Record a money donation of 500,00 € from 'Erika Muster' on 15.05.", "Click 'Zuwendungsbestätigung erstellen'"], "expected": ["The PDF shows '500,00 €' in digits and 'fünfhundert' in words, the date, the purpose and the notice date 12.03.2025", "The receipt has a sequential number and the donation shows 'bestätigt'"]},
+       {"title": "Without an exemption notice no receipt can be issued", "verification": "e2e", "start": "/finance/donations", "requires_auth": true, "steps": ["Clear the exemption notice in /settings/club", "Click 'Zuwendungsbestätigung erstellen' on a donation"], "expected": ["Error 'Freistellungsbescheid oder Feststellungsbescheid fehlt' is visible", "No PDF is created"]}
+     ]},
+    {"id": "meetings", "name": "Mitgliederversammlung", "tier": "mvp",
+     "features": ["Einladung mit Tagesordnung in der Frist und Form der Satzung (E-Mail, Brief oder beides)", "Präsenz, hybrid oder virtuell mit Anwesenheitsliste", "Abstimmungen mit Ja, Nein, Enthaltung und erforderlicher Mehrheit (z. B. drei Viertel für Satzungsänderung)", "Protokoll mit Beschlüssen und Unterschriften, Unterlagen im Mitgliederbereich"],
+     "criteria": [
+       {"title": "An invitation sent too late is flagged", "verification": "e2e", "start": "/meetings", "requires_auth": true, "steps": ["The bylaws require 14 days' notice", "Create an ordinary meeting 10 days from today and click 'Einladen'"], "expected": ["Warning 'Einladungsfrist laut Satzung: 14 Tage – Versammlung frühestens am' with the earliest date is visible", "No invitation is sent before confirmation"]},
+       {"title": "A bylaws change without three quarters is not passed", "verification": "e2e", "start": "/meetings/[id]", "requires_auth": true, "steps": ["Resolution 'Satzungsänderung § 5' with majority 'Dreiviertel'", "Enter 30 yes, 12 no, 3 abstentions"], "expected": ["The resolution shows 'abgelehnt' (30 of 42 valid votes is less than three quarters)", "The protocol lists the vote with these numbers"]}
+     ]},
+    {"id": "communication", "name": "Rundmails", "tier": "mvp",
+     "features": ["Rundmail an alle, an Abteilungen oder gefilterte Gruppen", "Empfänger im BCC, Abmeldung von freiwilligen Infos", "Versandprotokoll"],
+     "criteria": [
+       {"title": "A section mail reaches only that section and hides the recipients", "verification": "api", "steps": ["Section 'Tennis' has 12 members with e-mail", "POST a mail to section 'Tennis'"], "expected": ["Outbox contains 12 mails, each with exactly one visible recipient", "No member outside 'Tennis' received it"]}
+     ]},
+    {"id": "training", "name": "Training & Anwesenheit", "tier": "pro",
+     "features": ["Trainingszeiten je Abteilung, Absage mit Benachrichtigung", "Anwesenheit per Handy abhaken", "Übungsleiterstunden als Grundlage für die Übungsleiterpauschale"],
+     "criteria": [
+       {"title": "Attendance is recorded and counted per member", "verification": "e2e", "start": "/training", "requires_auth": true, "steps": ["As Übungsleiter open tomorrow's 'Fußball Jugend' training", "Tick 9 of 11 players present and save"], "expected": ["The session shows '9 von 11 anwesend'", "Each ticked player's profile shows one more attendance"]}
+     ]},
+    {"id": "facilities", "name": "Hallen- & Platzbelegung", "tier": "pro",
+     "features": ["Belegungsplan je Halle oder Platz mit Serienterminen", "Überschneidungen werden abgelehnt", "Öffentlicher Belegungsplan ohne Personendaten"],
+     "criteria": [
+       {"title": "An overlapping facility booking is refused", "verification": "api", "steps": ["'Fußball' has the gym Monday 18:00–20:00 weekly", "POST a booking for 'Volleyball' Monday 19:00–21:00 in the gym"], "expected": ["HTTP 409 naming 'Fußball 18:00–20:00'"]}
+     ]},
+    {"id": "finance", "name": "Kassenbuch & Sphären", "tier": "pro",
+     "features": ["Einnahmen und Ausgaben mit Beleg, Konto und Sphäre (ideeller Bereich, Vermögensverwaltung, Zweckbetrieb, wirtschaftlicher Geschäftsbetrieb)", "Warnung, wenn wirtschaftliche Einnahmen die Besteuerungsgrenze erreichen", "Kassenprüfbericht mit Belegliste", "Übungsleiter- und Ehrenamtspauschale je Person und Jahr mit Obergrenze"],
+     "criteria": [
+       {"title": "Volunteer allowance above the yearly limit is flagged", "verification": "e2e", "start": "/finance/volunteers", "requires_auth": true, "steps": ["Set the Übungsleiterpauschale limit to 3.000,00 € in /settings/club", "Coach 'Ben' has 2.800,00 € this year", "Record another 400,00 € for Ben"], "expected": ["Warning 'Übungsleiterpauschale überschritten um 200,00 €' is visible on Ben's row"]}
+     ]},
+    {"id": "child-protection", "name": "Kinderschutz & Nachweise", "tier": "pro",
+     "features": ["Einsichtnahme in das erweiterte Führungszeugnis dokumentieren (nur Datum und Ergebnis, kein Dokument)", "Erinnerung vor Ablauf von Nachweisen (Führungszeugnis, Erste Hilfe, Lizenz)", "Übungsleiter ohne gültigen Nachweis werden in Jugendtrainings markiert"],
+     "criteria": [
+       {"title": "A coach without a valid certificate is marked on a youth training", "verification": "e2e", "start": "/training", "requires_auth": true, "steps": ["Coach 'Ben' has 'erweitertes Führungszeugnis' checked 6 years ago with validity 5 years", "Open the 'Fußball Jugend' training led by Ben"], "expected": ["Notice 'Führungszeugnis-Einsicht abgelaufen' is visible next to Ben"]}
+     ]},
+    {"id": "member-portal", "name": "Mitgliederbereich", "tier": "pro",
+     "features": ["Eigene Daten, Bankverbindung und Abteilungen ändern (Änderung an den Vorstand)", "Beitragsübersicht und Zuwendungsbestätigungen herunterladen", "Austritt erklären in der Frist der Satzung", "Auskunft über gespeicherte Daten als Datei"],
+     "criteria": [
+       {"title": "A member downloads their own data as a file", "verification": "e2e", "start": "/my", "requires_auth": true, "steps": ["Log in as Mitglied 'Paul Krüger'", "Click 'Meine Daten herunterladen'"], "expected": ["A file with Paul's master data, sections, fee charges and mandate is downloaded", "The file contains no data of other members"]}
+     ]},
+    {"id": "multi-club", "name": "Verbände & Mehrspartenvereine", "tier": "enterprise",
+     "features": ["Mehrere Vereine oder Abteilungen mit eigener Kasse unter einem Dach", "Bestandsmeldung an den Landessportbund als Datei", "Rollen je Verein"],
+     "criteria": [
+       {"title": "The membership report counts members per age group and gender", "verification": "e2e", "start": "/reports/membership", "requires_auth": true, "steps": ["Seed 50 active members across age groups", "Click 'Bestandsmeldung erstellen' for 1 January"], "expected": ["The export lists counts per age group and gender that add up to 50"]}
+     ]},
+    {"id": "online-payments", "name": "Online-Zahlungen & Kurse", "tier": "enterprise",
+     "features": ["Kurse und Veranstaltungen für Nichtmitglieder mit Online-Zahlung (Stripe)", "Teilnehmerliste und Bestätigung per E-Mail"],
+     "criteria": [
+       {"title": "A non-member pays a course online and appears on the list", "verification": "e2e", "start": "/events/[id]", "requires_auth": false, "steps": ["Open the course 'Rückenfit' (8 Termine, 60,00 €)", "Fill name and e-mail, pay with the Stripe test card"], "expected": ["Page shows 'Anmeldung bestätigt'", "The course's participant list shows the name with 'bezahlt'"]}
+     ]}
+  ],
+  "metrics": [
+    {"id": "active_members", "tier": "mvp", "label": "Mitglieder (heute)", "unit": "Anzahl", "definition": "Mitglieder mit Status aktiv, passiv oder Ehrenmitglied ohne Austrittsdatum in der Vergangenheit", "period": "Heute", "shown_on": ["/dashboard", "/members"]},
+    {"id": "open_fees", "tier": "mvp", "label": "Offene Beiträge (aktuell)", "unit": "EUR", "definition": "Summe der fälligen, nicht eingezogenen oder zurückgegebenen Beitragsforderungen", "period": "aktuell (kein Zeitraum)", "shown_on": ["/dashboard", "/finance/collections"]},
+    {"id": "donations_year", "tier": "mvp", "label": "Spenden (dieses Jahr)", "unit": "EUR", "definition": "Summe der Geld- und Sachspenden mit Datum im laufenden Kalenderjahr", "period": "Dieses Jahr", "shown_on": ["/finance/donations"]},
+    {"id": "attendance_rate", "tier": "pro", "label": "Trainingsbeteiligung (letzte 30 Tage)", "unit": "%", "definition": "Anwesenheiten / (Trainingseinheiten × Mitglieder der Abteilung) der letzten 30 Tage", "period": "letzte 30 Tage", "shown_on": ["/training"]}
+  ],
+  "compliance": [
+    {"rule": "Mitgliederversammlung nach Satzung einberufen (Frist, Form, Tagesordnung); Beschlüsse mit Mehrheit der abgegebenen Stimmen, Enthaltungen zählen nicht", "source": "§§ 32, 36, 37 BGB", "tier": "mvp"},
+    {"rule": "Satzungsänderung mit drei Vierteln der abgegebenen Stimmen, Zweckänderung mit Zustimmung aller, sofern die Satzung nichts anderes bestimmt", "source": "§ 33 BGB", "tier": "mvp"},
+    {"rule": "Virtuelle oder hybride Versammlung nur, wenn die Satzung oder ein Beschluss es vorsieht bzw. bei hybrider Form auf Einberufung", "source": "§ 32 Abs. 2 BGB", "tier": "mvp"},
+    {"rule": "Zuwendungsbestätigung nur nach amtlichem Muster und nur mit gültigem Freistellungs- oder Feststellungsbescheid; bis 300 € genügt der vereinfachte Nachweis", "source": "§ 10b EStG; § 50 EStDV", "tier": "mvp"},
+    {"rule": "SEPA-Lastschrift nur mit Mandat; Gläubiger-Identifikationsnummer der Bundesbank", "source": "Art. 5 VO (EU) Nr. 260/2012", "tier": "mvp", "scope": "software"},
+    {"rule": "Mitgliederdaten nur für Vereinszwecke, Weitergabe an Verbände nur soweit die Satzung es vorsieht; Fotos im Internet nur mit Einwilligung", "source": "Art. 6 Abs. 1 Buchst. b und f DSGVO; §§ 22, 23 KUG", "tier": "mvp"},
+    {"rule": "Bei Minderjährigen ist für den Beitritt die Zustimmung der gesetzlichen Vertreter nötig", "source": "§§ 107, 108 BGB", "tier": "mvp"},
+    {"rule": "Mittel gemeinnütziger Vereine nur für satzungsmäßige Zwecke; Sphären getrennt aufzeichnen", "source": "§§ 55, 63, 64 AO", "tier": "pro"},
+    {"rule": "Wirtschaftlicher Geschäftsbetrieb steuerpflichtig, wenn die Einnahmen einschließlich Umsatzsteuer die Besteuerungsgrenze übersteigen", "source": "§ 64 Abs. 3 AO", "tier": "pro", "scope": "software"},
+    {"rule": "Übungsleiterpauschale und Ehrenamtspauschale nur bis zur jeweiligen Jahresgrenze steuerfrei", "source": "§ 3 Nr. 26 und Nr. 26a EStG", "tier": "pro", "scope": "software"},
+    {"rule": "Wer Kinder und Jugendliche betreut, legt nach Vereinbarung mit dem Jugendamt ein erweitertes Führungszeugnis vor; gespeichert werden nur Einsicht und Ergebnis", "source": "§ 72a SGB VIII", "tier": "pro"},
+    {"rule": "Aufzeichnungen und Belege 8 bzw. 10 Jahre aufbewahren", "source": "§ 147 Abs. 3 AO", "tier": "pro", "scope": "software"}
+  ],
+  "integrations": {
+    "connectable": ["Bank per EBICS oder pain.008-Datei für den Beitragseinzug", "Stripe für Kurse, Veranstaltungen und Online-Spenden", "E-Mail (SMTP) für Rundmails und Einladungen", "Kalender-Feed (iCal) für Training und Hallenzeiten, nur lesend"],
+    "export_only": ["DATEV — Kassenbuch als Buchungsstapel für den Steuerberater", "Bestandsmeldung an Landessportbund bzw. Fachverband als Datei", "Mitgliederliste als CSV für Verbandsportale ohne API"],
+    "not_possible": ["Spielerpässe und Spielberechtigungen in Verbandssystemen (z. B. DFBnet) — kein offener Zugriff, Pflege dort", "Elektronische Zuwendungsbestätigung an das Finanzamt (§ 50 Abs. 2 EStDV) ohne Zulassung des Vereins zum Verfahren"]
+  },
+  "non_functional": [
+    {"tier": "mvp", "text": "Bedienbar mit großer Schrift und hohem Kontrast (WCAG AA) — viele Ehrenamtliche nutzen ältere Geräte und Augen"},
+    {"tier": "mvp", "text": "IBAN verschlüsselt gespeichert und bis auf die letzten 4 Stellen maskiert; nur Vorstand und Kassenwart sehen Bankdaten"},
+    {"tier": "mvp", "text": "Vorstandswechsel ohne Datenverlust: Rollen werden übergeben, nicht Konten geteilt"},
+    {"tier": "pro", "text": "Löschfristen ausgetretener Mitglieder laufen automatisch (Stammdaten nach Ablauf der steuerlichen Frist, Fotos sofort auf Wunsch)"}
+  ],
+  "production_dependencies": {"mvp": ["email"], "pro": ["email"], "enterprise": ["email", "stripe"]},
+  "pages": {"mvp": ["/login", "/dashboard", "/join", "/members", "/members/[id]", "/members/applications", "/finance/collections", "/finance/donations", "/meetings", "/meetings/[id]", "/mail", "/settings/club", "/settings/fees", "/settings/users"], "pro": ["/training", "/facilities", "/finance/ledger", "/finance/volunteers", "/my"], "enterprise": ["/reports/membership", "/events/[id]"]},
+  "website": {
+    "summary": "Vereinswebseite: Angebote je Abteilung mit Trainingszeiten, Mitglied werden online, Termine und Neuigkeiten, Vorstand und Ansprechpartner, Spenden.",
+    "design": {"palette": "die Vereinsfarbe als Akzent auf Weiß und hellem Grau, eigene Fotos aus dem Vereinsleben (mit Einwilligung)", "signature_ideas": ["Abteilungsseiten mit Trainingszeiten als Tabelle und 'Probetraining' direkt daneben", "'Mitglied werden' in drei Schritten mit Beitrag sofort sichtbar", "Termine der nächsten Wochen auf der Startseite statt einer Newsliste von 2019"], "references": ["FC St. Pauli (Klarheit der Abteilungen)", "Alpenverein Sektionen", "easyVerein (Aufnahmeformular)"], "avoid": ["veraltete News als Startseite", "Wappen-Hintergrund mit geringem Kontrast", "Fotos von Kindern ohne Einwilligung"]},
+    "page_map": {"/leistungen": "/angebote", "/referenzen": "/abteilungen", "/referenzen/[slug]": "/abteilungen/[slug]", "/blog": "/neuigkeiten", "/blog/[slug]": "/neuigkeiten/[slug]"},
+    "exclude": {"case-studies": "Ein Verein stellt Abteilungen mit Trainingszeiten vor statt Kunden-Referenzen — Modul 'abteilungen'"},
+    "pages": {"mvp": ["/angebote", "/mitglied-werden", "/termine"], "pro": ["/abteilungen", "/abteilungen/[slug]", "/vorstand"], "enterprise": ["/spenden"]},
+    "entities": [
+      {"name": "Offer", "fields": ["section", "title", "ageGroup", "weekday", "start", "end", "place", "coach"], "tier": "mvp"},
+      {"name": "MembershipApplication", "fields": ["name", "birthDate", "address", "email", "section", "feeCategory", "iban", "guardian", "bylawsAccepted", "consent", "createdAt"], "tier": "mvp"},
+      {"name": "Event", "fields": ["title", "date", "time", "place", "section", "description"], "tier": "mvp"},
+      {"name": "SectionPage", "fields": ["slug", "name", "description", "contact", "photos"], "tier": "pro"},
+      {"name": "BoardMember", "fields": ["name", "office", "email", "photo"], "tier": "pro"}
+    ],
+    "modules": [
+      {"id": "angebote", "name": "Angebote & Trainingszeiten", "tier": "mvp", "features": ["Alle Angebote mit Altersgruppe, Wochentag, Uhrzeit, Ort und Trainer", "Filter nach Abteilung und Altersgruppe", "Redaktion pflegt Zeiten ohne Entwickler"],
+       "criteria": [{"title": "The age filter shows only offers for that age group", "verification": "e2e", "start": "/angebote", "requires_auth": false, "steps": ["Open /angebote", "Choose the filter 'Kinder'"], "expected": ["Every visible offer has age group 'Kinder'", "Every offer shows weekday, time and place"]}]},
+      {"id": "mitglied-werden", "name": "Mitglied werden", "tier": "mvp", "features": ["Aufnahmeantrag online mit Beitrag, Satzung und SEPA-Mandat", "Bei Minderjährigen Zustimmung der Erziehungsberechtigten", "Bestätigung an Antragsteller und Vorstand"],
+       "criteria": [{"title": "A valid application mails board and applicant", "verification": "e2e", "start": "/mitglied-werden", "requires_auth": false, "steps": ["Fill name 'Lena Berg', birth date, address, e-mail 'lena@example.com', section and a test IBAN", "Accept bylaws, privacy notice and SEPA mandate, click 'Antrag absenden'"], "expected": ["Text 'Danke, Lena' is visible", "Outbox contains a mail to the board with the section", "Outbox contains a confirmation to lena@example.com"]}, {"title": "A minor's application without guardian is refused", "verification": "e2e", "start": "/mitglied-werden", "requires_auth": false, "steps": ["Fill a birth date 10 years ago and leave 'Erziehungsberechtigte' empty", "Click 'Antrag absenden'"], "expected": ["A message asks for the guardian's consent", "No mail is sent"]}]},
+      {"id": "termine", "name": "Termine", "tier": "mvp", "features": ["Termine und Spiele der nächsten Wochen", "Vergangene Termine verschwinden automatisch aus der Vorschau"],
+       "criteria": [{"title": "Past events are not shown on the start page", "verification": "e2e", "start": "/", "requires_auth": false, "steps": ["Event 'Sommerfest' was yesterday, 'Jahreshauptversammlung' is next week", "Open /"], "expected": ["'Jahreshauptversammlung' is listed with its date", "'Sommerfest' is not listed"]}]},
+      {"id": "abteilungen", "name": "Abteilungen", "tier": "pro", "features": ["Seite je Abteilung mit Beschreibung, Ansprechpartner und Trainingszeiten aus den Angeboten"],
+       "criteria": [{"title": "A section page lists its offers", "verification": "e2e", "start": "/abteilungen/[slug]", "requires_auth": false, "steps": ["Open the page of 'Tennis'"], "expected": ["The page lists every 'Tennis' offer from /angebote with weekday and time"]}]},
+      {"id": "spenden", "name": "Spenden", "tier": "enterprise", "features": ["Online-Spende per Stripe (Testmodus in der Abnahme)", "Hinweis zur Zuwendungsbestätigung bzw. vereinfachtem Nachweis bis 300 €"],
+       "criteria": [{"title": "An online donation is confirmed by mail", "verification": "e2e", "start": "/spenden", "requires_auth": false, "steps": ["Choose '50 €', fill name, address and e-mail 'max@example.com'", "Pay with the Stripe test card"], "expected": ["A thank-you page is visible", "Outbox contains a mail to max@example.com with amount and date"]}]}
+    ],
+    "integrations": {"connectable": ["Aufnahmeanträge per E-Mail oder Webhook an die Vereinssoftware", "Stripe für Spenden (Testmodus in der Abnahme)", "E-Mail (SMTP)"], "export_only": ["Spielpläne aus Verbandsportalen als Einbettung nur nach Einwilligung oder als manuelle Übernahme"], "not_possible": ["Live-Ergebnisse aus Verbandssystemen ohne offene API"]}
+  }
+}

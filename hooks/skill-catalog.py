@@ -20,6 +20,8 @@ show       Print the catalog grouped by status.
 read       Print a skill's SKILL.md for the agent that applies it AND record the read
            (.onecommand/skills-read.json: phase, SHA-256 of the file, time). Agents load
            their skills with this command instead of a plain file read.
+           `read <skill>/<guide>` prints a guide (skills/<skill>/guides/<guide>/GUIDE.md): emil's
+           guides and the SPEC_GUIDES a spec needs (WordPress, OAuth, push …).
 check-read Fail when a skill assigned to a phase was not read during that phase, or was
            read in an older version. Run by the orchestrator after every phase.
 library    The skill library: every skill OneCommand can use — its own bundled skills and all
@@ -60,7 +62,11 @@ PHASE_NAMES = {
 #   always · web · mobile · game · os · ml · setup (never inside a build) · support (used by
 #   /oc-resume, /oc-save and the orchestrator itself, never handed to phase agents)
 BUNDLED: dict[str, dict[str, Any]] = {
+    "craft":                   {"phases": [1, 2, 4, 6], "when": "always", "use": "the working method: understand, decide with a reason, thin slice, evidence, self-review, honest report",
+                                # Role guides with one bad and one good example each.
+                                "guides": {1: ["spec"], 2: ["design"], 4: ["tests", "healing"], 6: ["tests", "healing"]}},
     "spec-analyzer":           {"phases": [1], "when": "always", "use": "prompt → spec with acceptance criteria"},
+    "redesign":                {"phases": [1], "when": "always", "requires": "redesign", "use": "relaunch of an existing site: crawl, public research with sources, plan with blueprint + CRM, redirects (/oc-redesign, hooks/redesign.py)"},
     "domain-blueprints":       {"phases": [1], "when": "always", "use": "domain knowledge (CRM, shop, …) so short prompts get the full feature set"},
     "stack-detector":          {"phases": [1], "when": "always", "use": "confirm or detect the tech stack"},
     "brain-core":              {"phases": [1, 7], "when": "always", "use": "memory recall at start, reflection at end (via brain-agent)"},
@@ -74,6 +80,7 @@ BUNDLED: dict[str, dict[str, Any]] = {
     "emil":                    {"phases": [2, 6], "when": "web", "use": "Emil Kowalski's design engineering: polish, animation, native feel on phones, worst-case data (/emil)",
                                 # Its guides carry the rules; each one is loaded (and checked) like a skill: read emil/<guide>.
                                 "guides": {2: ["emil-design-eng", "animate", "mobile-native"], 6: ["break-ui", "review-animations"]}},
+    "unslop":                  {"phases": [2, 6], "when": "web", "use": "Damir Sokolovsky's unslop: AI-looking UI into a designed interface — direction, nine passes, slop audit (/unslop)"},
     "21st-components":         {"phases": [2, 3], "when": "web", "excludes": "wordpress", "use": "community UI sections before custom code"},
     "app-icon-generator":      {"phases": [2], "when": "mobile", "use": "app icons in every iOS/Android size"},
     "game-engine-selector":    {"phases": [2], "when": "game", "use": "choose Godot / Three.js / Phaser"},
@@ -85,7 +92,9 @@ BUNDLED: dict[str, dict[str, Any]] = {
     "ml-builder":              {"phases": [2, 4], "when": "ml", "use": "AI/ML training project: data, training, evaluation, model card, inference API (via ml-agent)"},
     "voice-agent":             {"phases": [2, 3, 4], "when": "web", "requires": "voice", "use": "phone/voice assistant: telephony, speech, dialogue, handover, test calls (when spec.voice is set)"},
     "video-producer":          {"phases": [2, 3], "when": "web", "requires": "media.videos", "use": "cut and encode website videos (hero loop, films) with hooks/video.py when spec.media.videos is set"},
+    "web-3d":                  {"phases": [2], "when": "web", "requires": "media.scenes", "use": "3D on websites: hero, product viewer with AR, configurator, scroll scene, 3D data (Three.js / React Three Fiber, model-viewer), checked by hooks/scene3d.py when spec.media.scenes is set"},
     "live-integrations":       {"phases": [3], "when": "web", "requires": "production_dependencies", "use": "real e-mail, OAuth, push for production_dependencies"},
+    "error-monitoring":        {"phases": [3], "when": "web", "requires": "monitoring", "use": "error reporting to a self-hosted GlitchTip: SDK, PII scrubbing, health route, probe, uptime checks, alerts (hooks/monitoring-check.py)"},
     "oc-marketing":            {"phases": [3], "when": "always", "use": "README, landing page, docs (via marketing-agent)"},
     "acceptance-tester":       {"phases": [4, 6], "when": "web", "use": "Playwright suite from acceptance_criteria"},
     "self-healer":             {"phases": [4, 6], "when": "always", "use": "fix gate failures, record learnings"},
@@ -97,6 +106,24 @@ BUNDLED: dict[str, dict[str, Any]] = {
     "codex-setup":             {"phases": [], "when": "setup", "use": "interactive Codex installation — recommended in pre-flight when Codex is missing, never run inside a build"},
 }
 
+
+# Guides only some specs need (skills/<skill>/guides/<guide>/GUIDE.md). Their text stays out of builds
+# that do not need it; when the spec matches, scan stores them, for-phase lists them and check-read
+# requires them like the skill itself. requires: dotted spec key that must be set · contains: a value
+# that list must hold · target: a build target the spec must have.
+SPEC_GUIDES: dict[str, list[dict[str, Any]]] = {
+    "live-integrations": [
+        {"guide": "oauth", "phases": [3], "requires": "production_dependencies", "contains": "oauth"},
+        {"guide": "push", "phases": [3], "requires": "production_dependencies", "contains": "firebase"},
+        {"guide": "flutter-login", "phases": [3], "requires": "production_dependencies", "contains": "oauth",
+         "target": "mobile"},
+    ],
+    "spec-analyzer": [{"guide": "game", "phases": [1], "target": "game"},
+                      {"guide": "os", "phases": [1], "target": "os"}],
+    "acceptance-tester": [{"guide": "wordpress", "phases": [4, 6], "requires": "wordpress"}],
+    "self-healer": [{"guide": "wordpress", "phases": [4, 6], "requires": "wordpress"}],
+    "exceed-expectations": [{"guide": "wordpress", "phases": [6], "requires": "wordpress"}],
+}
 
 # ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -242,6 +269,25 @@ def spec_has(spec: dict[str, Any], dotted: str) -> bool:
     return bool(node)
 
 
+def spec_guides(skill: str, spec: dict[str, Any], targets: set[str]) -> dict[str, list[str]]:
+    """{phase: [guide, …]} of the SPEC_GUIDES this spec needs (phase as a string: catalog JSON keys)."""
+    out: dict[str, list[str]] = {}
+    for g in SPEC_GUIDES.get(skill, []):
+        if g.get("requires") and not spec_has(spec, g["requires"]):
+            continue
+        if g.get("contains"):
+            node: Any = spec
+            for key in g["requires"].split("."):
+                node = node.get(key) if isinstance(node, dict) else None
+            if not isinstance(node, list) or g["contains"] not in node:
+                continue
+        if g.get("target") and g["target"] not in targets:
+            continue
+        for phase in g["phases"]:
+            out.setdefault(str(phase), []).append(g["guide"])
+    return out
+
+
 def resolve_bundled(entry: dict[str, Any], targets: set[str], spec: dict[str, Any] | None = None) -> None:
     rule = BUNDLED.get(entry["name"])
     if rule is None:
@@ -262,6 +308,9 @@ def resolve_bundled(entry: dict[str, Any], targets: set[str], spec: dict[str, An
                      reason=f"spec has no '{rule['requires']}' section")
     elif when == "always" or when in targets:
         entry.update(status="assigned", phases=rule["phases"], use=rule["use"])
+        guides = spec_guides(entry["name"], spec or {}, targets)
+        if guides:
+            entry["spec_guides"] = guides
     else:
         entry.update(status="not_used", phases=[], use=rule["use"],
                      reason=f"only for '{when}' builds (targets: {', '.join(sorted(targets))})")
@@ -418,15 +467,18 @@ def cmd_for_phase(args: argparse.Namespace) -> int:
     for e in rows:
         print(f"  - {e['name']} [{e['source']}] — {e['use']}\n"
               f"      python3 \"{script}\" --project-dir \"{Path(args.project_dir).resolve()}\" read {e['name']} --phase {args.phase}")
-        for g in guides_for(e["name"], args.phase):
+        for g in guides_for(e["name"], args.phase, e):
             print(f"      python3 \"{script}\" --project-dir \"{Path(args.project_dir).resolve()}\" read {e['name']}/{g} --phase {args.phase}")
     return 0
 
 
-def guides_for(skill: str, phase: int) -> list[str]:
-    """Guides of a bundled skill that a phase must load too (emil: emil-design-eng, animate, …)."""
+def guides_for(skill: str, phase: int, entry: dict[str, Any] | None = None) -> list[str]:
+    """Guides of a bundled skill that a phase must load too: always (emil: emil-design-eng, animate, …)
+    plus the SPEC_GUIDES this build's spec needs (stored in the catalog entry by scan)."""
     rule = BUNDLED.get(skill.split(":")[-1]) or {}
-    return list((rule.get("guides") or {}).get(phase, []))
+    guides = list((rule.get("guides") or {}).get(phase, []))
+    guides += [g for g in ((entry or {}).get("spec_guides") or {}).get(str(phase), []) if g not in guides]
+    return guides
 
 
 # Plugins OneCommand recommends; the library lists them as missing when they are not installed.
@@ -575,7 +627,7 @@ def cmd_check_read(args: argparse.Namespace) -> int:
     rows = [e for e in catalog["skills"] if e["status"] == "assigned" and args.phase in e["phases"]]
     for e in rows:
         wanted = [(e["name"], Path(e["path"]))]
-        for g in guides_for(e["name"], args.phase):
+        for g in guides_for(e["name"], args.phase, e):
             gp = skill_path(f"{e['name']}/{g}", catalog)
             if gp is not None:
                 wanted.append((f"{e['name']}/{g}", gp))
@@ -619,7 +671,13 @@ def cmd_verify_bundled(args: argparse.Namespace) -> int:
         print(f"unmapped: skills/{name} has no phase mapping in hooks/skill-catalog.py (BUNDLED)")
     for name in stale:
         print(f"stale: BUNDLED maps '{name}' but skills/{name}/SKILL.md does not exist")
-    return 1 if unmapped or stale else 0
+    guides = [(s, g) for s, r in BUNDLED.items() for gs in (r.get("guides") or {}).values() for g in gs]
+    guides += [(s, g["guide"]) for s, gs in SPEC_GUIDES.items() for g in gs]
+    missing = sorted({f"skills/{s}/guides/{g}/GUIDE.md" for s, g in guides
+                      if not (root / "skills" / s / "guides" / g / "GUIDE.md").is_file()})
+    for path in missing:
+        print(f"missing guide: {path}")
+    return 1 if unmapped or stale or missing else 0
 
 
 # ─── cli ──────────────────────────────────────────────────────────────────────

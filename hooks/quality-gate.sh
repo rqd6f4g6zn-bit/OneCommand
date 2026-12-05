@@ -7,11 +7,15 @@
 # swallowed by a pipe (`cmd | tee log; $?` reports tee's status, not cmd's).
 #
 # Stages:
-#   static  install → audit → prisma generate → API contract → typecheck → lint → build → unit tests
+#   static  install → audit → prisma generate → API contract → languages → typecheck → lint → build → unit tests
+#           → monitoring (hooks/monitoring-check.py static, when the spec has a "monitoring" section)
 #   e2e     database prep → Playwright acceptance tests → acceptance report
 #   tour    demo seed → production server → every page as every demo login, screenshots
 #           (hooks/ui-tour.py; skipped when the spec has no "demo" section), then test calls for
-#           phone assistants (hooks/call-sim.py, when the spec has a "voice" section)
+#           phone assistants (hooks/call-sim.py, when the spec has a "voice" section), the language
+#           check per language (hooks/i18n-check.py live, when the spec has "locales"), then the phone visit
+#           against spec.performance_budget (hooks/perf-gate.py: LCP, CLS, TBT, bytes per type, Lighthouse)
+#           and the error-monitoring probe (hooks/monitoring-check.py, when the spec has "monitoring")
 #   all     static, then e2e, then tour (each only runs when the previous one passed)
 #   (AI/ML projects — build_targets contain "ml" — are handed to hooks/ml-gate.py whatever the stage;
 #    WordPress sites — spec "wordpress" — to hooks/wp-gate.py with the same stage)
@@ -23,6 +27,7 @@
 #   acceptance.json  per-criterion verdict (e2e stage)
 #   acceptance.md    Markdown matrix for the delivery report (e2e stage)
 #   ../tour/         screenshots, report.md and review.md (tour stage)
+#   ../perf/         report.md and report.json of the phone visit (tour stage)
 #
 # Exit codes: 0 passed · 1 failed · 2 usage error · 3 not applicable (no package.json)
 #
@@ -50,7 +55,7 @@ STEP_TIMEOUT="${OC_GATE_STEP_TIMEOUT:-900}"   # seconds per step
 E2E_TIMEOUT="${OC_GATE_E2E_TIMEOUT:-1800}"     # seconds for the Playwright run
 
 usage() {
-  sed -n '2,34p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,39p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -202,6 +207,13 @@ promote_warnings() {
 # spec_has <key> — true when .onecommand-spec.json has a non-null top-level key.
 spec_has() {
   [ -f .onecommand-spec.json ] && python3 -c 'import json,sys; sys.exit(0 if json.load(open(".onecommand-spec.json")).get(sys.argv[1]) is not None else 1)' "$1" 2>/dev/null
+}
+
+# spec_feature <name> — true when .onecommand-spec.json lists the feature (string or {"name": …}).
+spec_feature() {
+  [ -f .onecommand-spec.json ] && python3 -c 'import json,sys
+f = json.load(open(".onecommand-spec.json")).get("features") or []
+sys.exit(0 if sys.argv[1] in [str(x.get("name", x)) if isinstance(x, dict) else str(x) for x in f] else 1)' "$1" 2>/dev/null
 }
 
 # pkg_script <name> — prints the script body from package.json, empty if missing.
@@ -412,6 +424,13 @@ stage_static() {
     skip_step contract "spec has no api_contract"
   fi
 
+  # 2c. Languages (spec.locales) — every catalog complete, nothing untranslated, no hard-coded UI text.
+  # A spec with the feature "i18n" but no locales fails here instead of skipping the language checks.
+  if spec_has locales || spec_feature i18n; then
+    run_step i18n 120 python3 "$SCRIPT_DIR/i18n-check.py" static --project-dir "$PROJECT_DIR" --spec .onecommand-spec.json || failed=1
+    promote_warnings i18n
+  fi
+
   # 3. typecheck
   if [ -n "$(pkg_script typecheck)" ]; then
     run_step typecheck "$STEP_TIMEOUT" "${RUN[@]}" typecheck || failed=1
@@ -444,6 +463,13 @@ stage_static() {
     CI=true run_step unit "$STEP_TIMEOUT" "${RUN[@]}" test || failed=1
   fi
 
+  # Error monitoring wired as the spec says: DSN only from the environment, no PII, probe, health route.
+  if spec_has monitoring; then
+    run_step monitoring 120 python3 "$SCRIPT_DIR/monitoring-check.py" static --project-dir "$PROJECT_DIR" \
+      --spec .onecommand-spec.json || failed=1
+    promote_warnings monitoring
+  fi
+
   return "$failed"
 }
 
@@ -454,6 +480,23 @@ compose_file() {
   for f in docker-compose.yml docker-compose.yaml compose.yml compose.yaml; do
     [ -f "$f" ] && { echo "$f"; return 0; }
   done
+  return 1
+}
+
+# require_install — the e2e and tour stages run the installed app. Without node_modules every
+# later step fails with a misleading message, so say what is missing and how to get it.
+require_install() {
+  [ -d node_modules ] && return 0
+  # Yarn Plug'n'Play installs have no node_modules by design; its loader file is the installed state.
+  { [ -f .pnp.cjs ] || [ -f .pnp.js ] || [ -f .pnp.loader.mjs ]; } && return 0
+  record install fail "" 0 "" "dependencies are not installed (no node_modules)"
+  {
+    echo "===== install (not an application bug) ====="
+    echo "node_modules is missing — the ${STAGE} stage needs the installed app."
+    echo "Fix: run the static stage first: bash \"${SCRIPT_DIR}/quality-gate.sh\" --project-dir \"${PROJECT_DIR}\" --stage all"
+    echo ""
+  } >> "$OUT_DIR/errors.txt"
+  log "  ✗ install — node_modules is missing; run --stage static or --stage all first"
   return 1
 }
 
@@ -476,6 +519,12 @@ prepare_database() {
   while :; do
     if run_step database "$STEP_TIMEOUT" "${EXEC[@]}" prisma db push --skip-generate --accept-data-loss; then
       break
+    fi
+    # Waiting only helps when the database is still starting. Any other failure (schema error,
+    # prisma not installed) is final — five retries used to hide the real cause behind
+    # "database not ready".
+    if ! grep -qiE "P1001|P1002|ECONNREFUSED|Can't reach database|connection refused|timed out|starting up" "$OUT_DIR/database.log"; then
+      return 1
     fi
     tries=$((tries + 1))
     [ "$tries" -ge 6 ] && return 1
@@ -576,6 +625,7 @@ stage_e2e() {
     return 1
   fi
 
+  require_install || return 1
   prepare_database || return 1
 
   # Browser binary. `playwright install` is a no-op when the revision this @playwright/test
@@ -591,16 +641,43 @@ stage_e2e() {
     fi
   fi
 
+  # Do the tests prove their criteria? A suite that only opens pages passes every run — a build
+  # was once "verified 3/3" by tests that never clicked and never looked for the promised text.
+  local test_dir quality_rc=0
+  test_dir="$(sed -n "s/.*testDir:[[:space:]]*['\"]\([^'\"]*\)['\"].*/\1/p" "$config" | head -1)"
+  # No literal testDir: Playwright's default is the directory of the config file — check there,
+  # not in a fixed folder the suite may not use.
+  [ -n "$test_dir" ] || test_dir="."
+  if [ -d "$test_dir" ]; then
+    run_step test-quality 120 python3 "$SCRIPT_DIR/test-quality.py" lint --spec "$spec" --test-dir "$test_dir" \
+      --out "$OUT_DIR/test-quality.json" || quality_rc=1
+    promote_warnings test-quality
+  fi
+
   local results="$OUT_DIR/playwright.json"
   rm -f "$results"
   PLAYWRIGHT_JSON_OUTPUT_NAME="$results" CI=true \
     run_step e2e "$E2E_TIMEOUT" "${EXEC[@]}" playwright test --config "$config" --reporter=list,json
+  # A browser revision mismatch is not an application bug and has one known fix: pin the
+  # @playwright/test version whose browsers are installed. Apply it and run once more instead of
+  # handing the healer a wall of identical launch errors.
+  if grep -q "Executable doesn't exist" "$OUT_DIR/e2e.log" 2>/dev/null; then
+    cp "$OUT_DIR/e2e.log" "$OUT_DIR/e2e-browser-mismatch.log"
+    if run_step browser-pin 600 python3 "$SCRIPT_DIR/playwright-pin.py" --project-dir "$PROJECT_DIR" apply --pm "$PM" \
+       && grep -q "pinned" "$OUT_DIR/browser-pin.log"; then
+      log "  ↻ @playwright/test pinned to the installed browsers — running the tests again"
+      sed -i.bak '/^e2e\t/d' "$STEPS_FILE" && rm -f "$STEPS_FILE.bak"
+      rm -f "$results"
+      PLAYWRIGHT_JSON_OUTPUT_NAME="$results" CI=true \
+        run_step e2e "$E2E_TIMEOUT" "${EXEC[@]}" playwright test --config "$config" --reporter=list,json
+    else
+      sed -i.bak '/^browser-pin\t/d' "$STEPS_FILE" && rm -f "$STEPS_FILE.bak"
+    fi
+  fi
   # The e2e exit code alone is not the verdict: the acceptance report checks that
   # every must-criterion has a passing test (a missing test is a failure too).
   browser_mismatch_hint
-  local test_dir
-  test_dir="$(sed -n "s/.*testDir:[[:space:]]*['\"]\([^'\"]*\)['\"].*/\1/p" "$config" | head -1)"
-  [ -n "$test_dir" ] && [ -d "$test_dir" ] && test_change_check "$test_dir"
+  [ -d "$test_dir" ] && test_change_check "$test_dir"
 
   local report_args=(report --spec "$spec" --results "$results" --out "$OUT_DIR/acceptance.json" --markdown "$OUT_DIR/acceptance.md")
   [ "$STRICT_FLAKY" = true ] && report_args+=(--strict-flaky)
@@ -621,6 +698,19 @@ print()
 PYEOF
   fi
   cat "$OUT_DIR/acceptance.log"
+
+  # Removal check: change the UI texts a few criteria name, the matching tests must turn red.
+  # Only on a green suite (a red one needs healing first); cached while tests and spec are unchanged.
+  if [ "$rc" -eq 0 ] && [ "$quality_rc" -eq 0 ] && [ "${OC_GATE_MUTATION:-on}" != "off" ] && [ -d "$test_dir" ]; then
+    local build_cmd=""
+    [ -n "$(pkg_script build)" ] && build_cmd="${RUN[*]} build"
+    run_step mutation "$E2E_TIMEOUT" python3 "$SCRIPT_DIR/test-quality.py" mutate --project-dir "$PROJECT_DIR" \
+      --spec "$spec" --test-dir "$test_dir" --build-cmd "$build_cmd" \
+      --test-cmd "${EXEC[*]} playwright test --config $config" --max "${OC_GATE_MUTATION_MAX:-3}" \
+      --timeout "$STEP_TIMEOUT" || quality_rc=1
+    promote_warnings mutation
+  fi
+  [ "$rc" -eq 0 ] && rc="$quality_rc"
   return "$rc"
 }
 
@@ -630,15 +720,57 @@ PYEOF
 # for the review checklist (.onecommand/tour/review.md), server errors, lost sessions, missing
 # metric labels and "undefined"/"NaN" in the UI are blocking.
 stage_tour() {
-  if ! spec_has demo; then
+  local failed=0
+  if spec_has demo; then
+    tour_pages || failed=1
+  else
     skip_step tour "spec has no demo section"
+  fi
+  # Phone visit: Lighthouse's mobile profile against spec.performance_budget (hooks/perf-gate.py).
+  if [ "$failed" -eq 0 ] && spec_has performance_budget; then
+    perf_budget || failed=1
+  elif spec_has performance_budget; then
+    record perf skipped "" 0 "" "UI tour failed"
+  else
+    skip_step perf "spec has no performance_budget"
+  fi
+  [ "$failed" -eq 0 ] || return 1
+  # Error monitoring: a test error must arrive at the monitoring endpoint (hooks/monitoring-check.py).
+  if spec_has monitoring; then
+    run_step monitoring-probe "$STEP_TIMEOUT" python3 "$SCRIPT_DIR/monitoring-check.py" probe --project-dir "$PROJECT_DIR" \
+      --spec .onecommand-spec.json || { cat "$OUT_DIR/monitoring-probe.log"; return 1; }
+    cat "$OUT_DIR/monitoring-probe.log"
+  fi
+}
+
+perf_budget() {
+  if [ -z "$(pkg_script start)" ]; then
+    record perf fail "" 0 "" "no start script"
+    printf '===== perf =====\npackage.json has no start script — the phone visit measures the production build.\n\n' >> "$OUT_DIR/errors.txt"
+    return 1
+  fi
+  local rc
+  run_step perf "$E2E_TIMEOUT" python3 "$SCRIPT_DIR/perf-gate.py" run --project-dir "$PROJECT_DIR" \
+    --spec .onecommand-spec.json --out "$PROJECT_DIR/.onecommand/perf"
+  rc=$?
+  cat "$OUT_DIR/perf.log"
+  if [ "$rc" -eq 3 ]; then   # not a web app
+    sed -i.bak '$d' "$STEPS_FILE" && rm -f "$STEPS_FILE.bak"
+    skip_step perf "$(tail -1 "$OUT_DIR/perf.log" | sed 's/^\[perf\] //')"
     return 0
   fi
+  [ "$rc" -eq 0 ] || return 1
+  promote_warnings perf
+}
+
+# tour_pages — the UI tour itself, then test calls for phone assistants.
+tour_pages() {
   if [ -z "$(pkg_script start)" ]; then
     record tour fail "" 0 "" "no start script"
     printf '===== tour =====\npackage.json has no start script — the UI tour runs the production build.\n\n' >> "$OUT_DIR/errors.txt"
     return 1
   fi
+  require_install || return 1
   prepare_database || return 1
   local rc
   # The browser part gets the stage budget minus time for seed and server start.
@@ -653,6 +785,13 @@ stage_tour() {
   fi
   [ "$rc" -eq 0 ] || return 1
   promote_warnings tour
+
+  # Languages: html lang, hreflang, language switch and screenshots per language on the production build.
+  if spec_has locales; then
+    run_step i18n-live "$E2E_TIMEOUT" python3 "$SCRIPT_DIR/i18n-check.py" live --project-dir "$PROJECT_DIR" \
+      --spec .onecommand-spec.json --out "$PROJECT_DIR/.onecommand/i18n" || { cat "$OUT_DIR/i18n-live.log"; return 1; }
+    cat "$OUT_DIR/i18n-live.log"
+  fi
 
   # Phone / voice assistants: scripted test calls against the production server.
   if spec_has voice; then
@@ -672,19 +811,23 @@ else
   log "Project: $PROJECT_DIR · package manager: $PM · stage: $STAGE"
   OVERALL=0
   case "$STAGE" in
-    static) stage_static || OVERALL=1 ;;
-    e2e)    stage_e2e    || OVERALL=1 ;;
-    tour)   stage_tour   || OVERALL=1 ;;
+    static) if stage_static; then S_STATIC=pass; else S_STATIC=fail; OVERALL=1; fi ;;
+    e2e)    if stage_e2e;    then S_E2E=pass;    else S_E2E=fail;    OVERALL=1; fi ;;
+    tour)   if stage_tour;   then S_TOUR=pass;   else S_TOUR=fail;   OVERALL=1; fi ;;
     all)
       if stage_static; then
+        S_STATIC=pass
         if stage_e2e; then
-          stage_tour || OVERALL=1
+          S_E2E=pass
+          if stage_tour; then S_TOUR=pass; else S_TOUR=fail; OVERALL=1; fi
         else
+          S_E2E=fail
           OVERALL=1
           record tour skipped "" 0 "" "e2e stage failed"
           log "  ○ tour skipped — e2e stage failed"
         fi
       else
+        S_STATIC=fail
         OVERALL=1
         record e2e skipped "" 0 "" "static stage failed"
         record tour skipped "" 0 "" "static stage failed"
@@ -695,9 +838,29 @@ else
 fi
 
 FINISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+S_STATIC="${S_STATIC:-}" S_E2E="${S_E2E:-}" S_TOUR="${S_TOUR:-}" \
 python3 - "$STEPS_FILE" "$OUT_DIR" "$STAGE" "$PROJECT_DIR" "$PM" "$STARTED_AT" "$FINISHED_AT" "$OVERALL" << 'PYEOF'
 import json, os, sys
 steps_file, out_dir, stage, project, pm, started, finished, overall = sys.argv[1:9]
+
+# result.json holds the LAST run, which may be one stage only. stages.json keeps the latest verdict of
+# every stage, so "verified" can require all three instead of trusting whichever ran last.
+stages_path = os.path.join(out_dir, "stages.json")
+try:
+    stages = json.load(open(stages_path))
+except (OSError, ValueError):
+    stages = {}
+for name, env in (("static", "S_STATIC"), ("e2e", "S_E2E"), ("tour", "S_TOUR")):
+    if os.environ.get(env):
+        stages[name] = {"passed": os.environ[env] == "pass", "at": finished}
+        if os.environ[env] != "pass":   # a failed stage invalidates what was verified after it
+            for later in ("static", "e2e", "tour")[("static", "e2e", "tour").index(name) + 1:]:
+                stages.pop(later, None)
+if stages:
+    with open(stages_path + ".tmp", "w") as f:
+        json.dump(stages, f, indent=2)
+        f.write("\n")
+    os.replace(stages_path + ".tmp", stages_path)
 steps = []
 with open(steps_file) as f:
     for line in f:
@@ -718,6 +881,50 @@ result = {
 acc_path = os.path.join(out_dir, "acceptance.json")
 if stage in ("e2e", "all") and os.path.exists(acc_path):
     result["acceptance"] = json.load(open(acc_path)).get("summary")
+
+# What happened, in plain words — for the person reading the result and as the healer's first line.
+EXPLAIN = {
+    "install": ("Die Abhängigkeiten ließen sich nicht installieren oder fehlen.",
+                "install.log lesen: meist ein falscher Paketname, eine nicht existierende Version oder kein Netz. Danach --stage all."),
+    "prisma": ("Das Datenbankschema ist fehlerhaft (prisma generate schlug fehl).", "Fehler in prisma/schema.prisma beheben."),
+    "contract": ("Frontend und Backend passen nicht zum vereinbarten API-Vertrag.",
+                 "api_contract in der Spec ist die Quelle: Typen neu erzeugen (api-contract.py types), Handler und Aufrufe angleichen."),
+    "typecheck": ("Der Code hat Typfehler.", "Die gemeldeten Dateien und Zeilen korrigieren — nie mit any oder ts-ignore überdecken."),
+    "lint": ("Der Code verletzt Lint-Regeln.", "Die gemeldeten Stellen korrigieren — Regeln nicht abschalten."),
+    "build": ("Die App lässt sich nicht bauen.", "Ersten Fehler in build.log beheben; Folgefehler verschwinden oft mit."),
+    "unit": ("Unit-Tests schlagen fehl.", "Den Code korrigieren, nicht die Erwartung des Tests."),
+    "audit": ("Eine Abhängigkeit hat eine kritische Sicherheitslücke.", "Auf die korrigierte Version aktualisieren."),
+    "database-up": ("Die Datenbank ließ sich nicht starten (Docker).", "Läuft Docker? Ist der Port frei? Kein Fehler der App."),
+    "database": ("Das Schema ließ sich nicht in die Datenbank schreiben.",
+                 "database.log lesen: Datenbank nicht erreichbar (DATABASE_URL, Docker) oder Schemafehler."),
+    "seed": ("Die Startdaten ließen sich nicht einspielen.", "Fehler im Seed-Skript beheben (prisma/seed)."),
+    "browsers": ("Der Test-Browser fehlt und ließ sich nicht laden.",
+                 "Kein Fehler der App: playwright-pin.py apply ausführen oder den Download erlauben."),
+    "browser-pin": ("Keine installierte Browser-Version passt zu @playwright/test.",
+                    "Kein Fehler der App: npx playwright install chromium erlauben."),
+    "test-quality": ("Tests prüfen ihr Kriterium nicht wirklich (hohle Tests).",
+                     "Die genannten Tests so schreiben, dass sie die Schritte ausführen und die erwarteten Texte prüfen. App und Kriterium bleiben."),
+    "e2e": ("Browser-Tests schlagen fehl.", "Siehe „failing acceptance criteria“ unten: die App an das Kriterium anpassen."),
+    "acceptance": ("Nicht alle Muss-Kriterien sind durch einen bestandenen Test belegt.",
+                   "Fehlgeschlagene Kriterien in der App beheben; für fehlende (missing) den Test ergänzen."),
+    "mutation": ("Ein Test blieb grün, obwohl die App absichtlich kaputt gemacht wurde.",
+                 "Die Prüfung des genannten Tests auf den genauen Text des Kriteriums umstellen."),
+    "tour": ("Beim Durchklicken aller Seiten traten Fehler auf (Serverfehler, verlorene Anmeldung, leere Seiten).",
+             "tour.log und .onecommand/tour/report.json lesen und die genannten Seiten beheben."),
+    "calls": ("Die Testanrufe des Telefon-Assistenten schlagen fehl.", "calls.log lesen und Dialog oder Aktionen korrigieren."),
+}
+failed = result["failed_steps"]
+if failed:
+    result["explain"] = [{"step": f, "what": EXPLAIN.get(f, ("Schritt fehlgeschlagen.", ""))[0],
+                          "next": EXPLAIN.get(f, ("", f"{f}.log lesen."))[1]} for f in failed]
+    head = ["===== WAS IST PASSIERT (what happened) ====="]
+    for e in result["explain"]:
+        head += [f"✗ {e['step']}: {e['what']}", f"  Nächster Schritt: {e['next']}"]
+    head += ["Zuerst den ersten Fehler beheben — spätere sind oft Folgefehler.", "", ""]
+    err_path = os.path.join(out_dir, "errors.txt")
+    body = open(err_path, encoding="utf-8", errors="replace").read() if os.path.exists(err_path) else ""
+    with open(err_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(head) + body)
 tmp = os.path.join(out_dir, ".result.json.tmp")
 with open(tmp, "w") as f:
     json.dump(result, f, indent=2)

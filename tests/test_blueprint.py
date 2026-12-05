@@ -107,6 +107,15 @@ def test_tiers_are_cumulative(tmp_path):
     ("Bewerbermanagement für unsere Firma", "recruiting", "pro"),
     ("Lagerverwaltung für unser Lager", "warehouse", "pro"),
     ("Webseite für unser Restaurant", "website", "pro"),
+    ("Software für meinen Friseursalon", "beauty-salon", "pro"),
+    ("Verwaltung für unser Kosmetikstudio", "beauty-salon", "pro"),
+    ("Software für unser Fitnessstudio", "fitness-studio", "pro"),
+    ("Hotelsoftware für unsere Pension", "hotel", "pro"),
+    ("Verwaltung für meine Ferienwohnungen", "hotel", "pro"),
+    ("Vereinsverwaltung für unseren Sportverein", "club", "pro"),
+    ("Vereinssoftware auf höchstem Niveau", "club", "enterprise"),
+    ("Software für meinen Handwerk-Shop", "craft-shop", "pro"),
+    ("Software für unsere Möbelmanufaktur mit Konfigurator", "craft-shop", "pro"),
 ])
 def test_detect(prompt, blueprint, tier):
     r = bp("detect", "--prompt", prompt, "--json")
@@ -239,7 +248,9 @@ def test_website_carries_performance_budget_media_and_cms_login(tmp_path):
     out = tmp_path / "spec.json"
     assert bp("expand", "website", "--tier", "enterprise", "--out", str(out)).returncode == 0
     spec = json.loads(out.read_text())
-    assert spec["performance_budget"] == {"lcp_ms": 2000, "cls": 0.05, "page_kb": 1200}
+    budget = spec["performance_budget"]
+    assert {k: budget[k] for k in ("lcp_ms", "cls", "page_kb")} == {"lcp_ms": 2000, "cls": 0.05, "page_kb": 1200}
+    assert budget["mobile"]["lcp_ms"] == 2400 and budget["lighthouse"]["performance"] == 90
     assert [v["name"] for v in spec["media"]["videos"]] == ["hero", "imagefilm"]
     assert spec["demo"]["login_path"] == "/admin/login"
     mvp = json.loads(bp("expand", "website", "--tier", "mvp").stdout)
@@ -252,6 +263,10 @@ def test_website_carries_performance_budget_media_and_cms_login(tmp_path):
     ("Terminbuchung für meine Arztpraxis", "booking", [], ["medical-practice"]),
     ("Praxis-Software für Physiotherapie mit Telefon-KI", "medical-practice", ["phone-assistant"], []),
     ("Software für unser Notariat", "notary", [], []),
+    ("Terminbuchung für einen Friseursalon", "booking", [], ["beauty-salon"]),
+    ("Webseite für unser Hotel", "website", [], ["hotel"]),
+    ("Online-Shop für unsere Manufaktur", "shop", [], ["craft-shop"]),
+    ("Webseite für unseren Verein", "website", [], ["club"]),
 ])
 def test_detect_plans_product_and_industry(prompt, primary, with_, context):
     plan = json.loads(bp("detect", "--prompt", prompt, "--json").stdout)["plan"]
@@ -406,3 +421,12 @@ def test_custom_platform_is_recorded_without_wordpress(tmp_path):
     assert bp("expand", "website", "--platform", "custom", "--out", str(out)).returncode == 0
     spec = json.loads(out.read_text())
     assert spec["blueprint"]["platform"] == "custom" and "wordpress" not in spec
+
+
+def test_multilingual_website_gets_locales_the_gate_can_check(tmp_path):
+    out = tmp_path / "spec.json"
+    assert bp("expand", "website", "--tier", "pro", "--out", str(out)).returncode == 0
+    spec = json.loads(out.read_text())
+    assert spec["locales"] == {"default": "de", "supported": ["de", "en"], "routing": "prefix"}
+    assert py("i18n-check.py", "validate", "--spec", str(out)).returncode == 0
+    assert "locales" not in json.loads(bp("expand", "website", "--tier", "mvp").stdout)

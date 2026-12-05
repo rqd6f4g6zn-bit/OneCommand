@@ -2,6 +2,202 @@
 
 All notable changes to OneCommand. Versions follow `.claude-plugin/plugin.json`.
 
+## [1.21.0] — 2026-12-05
+
+Release of everything since 1.16.0: PRs 7–15 in one update. 1.17.0 to 1.20.0 below were numbered in their pull
+requests and never released on their own; this entry holds the six pull requests that carried no number of their
+own. Built projects can now go live with one tested command, relaunch an existing website, speak several languages
+and come with a handover package; builds load a third less instruction text and say honestly whether they are
+verified.
+
+### Added
+- **`/oc-ship`** (`hooks/ship.py`): deploys to Vercel, Fly.io, Hetzner (SSH + Docker Compose, releases with a
+  `current` symlink, `.env` stays on the server) or Coolify (API v1). Afterwards it checks the live URL: TLS
+  certificate and expiry, http→https redirect, security headers (HSTS, CSP, nosniff, frame protection,
+  Referrer-Policy), Impressum and Datenschutz linked from the home page and filled (§ 5 DDG), mixed content,
+  `ship.pages`, `ship.health_path`, and the Playwright tests tagged `@live`. A failing check rolls back to the
+  release that was live before and checks it again. `plan`, `check <url>`, `rollback`, `status`.
+- Spec section `ship` (spec-analyzer), `@live` tag for read-only acceptance tests (acceptance-tester),
+  `make ship` (automation-installer), ship status in the delivery report, `/oc-doctor` checks the command.
+- **`/oc-redesign <url> [wishes]`** (`hooks/redesign.py`, skill `redesign`): reads an existing website completely
+  (sitemap, internal links, robots.txt, images, PDFs, brand colours, fonts, platform, weaknesses), researches the
+  operator from public business sources only (the validator rejects private data, reviewer names and facts without
+  a source), plans `website --context <industry> --with <industry> --with crm` with `spec.redesign` (facts with
+  their URL, 301 redirects for every old URL, findings) and rebuilds it — always with admin software and CRM.
+  `redesign.py check` runs in Phase 1 and Phase 6. The delivery report gets "Herkunft der Inhalte".
+- **Several languages** (`spec.locales`, `hooks/i18n-check.py`): gate step `i18n` (catalogues complete per
+  language, no empty, copied or placeholder-mismatched values, no hard-coded JSX text) and `i18n-live` in the tour
+  (`<html lang>`, hreflang + x-default, a language switch to the same page, translated slugs, screenshots per
+  language, `review-status`). WordPress through gettext and `.po`/`.mo`.
+- **Handover package for the end customer** (`hooks/handover.py`, Phase 8): manual PDF from the tour screenshots,
+  walkthrough video with WebVTT chapters, go-live checklist.
+- **Five industry blueprints:** `beauty-salon`, `fitness-studio`, `hotel`, `club` (Verein), `craft-shop` — each
+  with modules over mvp/pro/enterprise, compliance with sources and a `website` block.
+- **Hollow tests no longer pass.** `hooks/test-quality.py` (gate steps `test-quality` and `mutation`): every
+  acceptance test must perform its criterion's steps and assert the texts and status codes the criterion quotes;
+  then the gate changes a few of those texts in the app's source and the matching tests must turn red. Found by an
+  experiment: a suite that only opened pages passed the gate 3/3 with a broken feature.
+- **Working method for every agent.** New bundled skill `craft` with role guides (`craft/spec`, `craft/design`,
+  `craft/tests`, `craft/healing`), each with one bad and one good example.
+- **Independent design review.** `hooks/design-review.py`: a fresh reviewer that sees only the brief and the
+  screenshots scores a 10-item rubric; the script computes the verdict.
+- **Honest ending.** `checkpoint.py verdict` prints "Build Complete · verified" only for a verified build, otherwise
+  "NOT VERIFIED" with the reason. Phases 4 and 6 take their status from the gate.
+- **Safe resume.** Build state is also kept per project, so a second build no longer wipes the first one's resume
+  point; files of an interrupted phase are listed for checking instead of being skipped.
+- **Benchmark repeatability.** `bench/run.py run --repeat N`, a quality score that separates green builds.
+- **Pinned toolchain.** `hooks/stack-versions.json` replaces `@latest`; Node 24 image; `shadcn` instead of the
+  retired `shadcn-ui`; the development database listens on localhost only.
+- **German quick start** (`docs/SCHNELLSTART.md`) and a troubleshooting table in the README.
+- **Spec guides.** Parts that only some specs need moved into guides that load when the spec needs them and
+  that `check-read` then requires like the skill itself (`SPEC_GUIDES` in `hooks/skill-catalog.py`):
+  `live-integrations/oauth`, `/push`, `/flutter-login`; `acceptance-tester/wordpress`,
+  `self-healer/wordpress`, `exceed-expectations/wordpress`. spec-analyzer's game and OS field definitions
+  are guides it loads when it detects such a project. `verify-bundled` fails when a guide file is missing.
+- **`bench/token-budget.py`** measures the instruction tokens of a build per context (orchestrator, each
+  agent and runner) for a scenario (`website`, `wordpress`, `web-app`), for any git ref; `--compare <ref>`
+  shows the change, `--api` counts exactly with count_tokens.
+
+### Changed
+- **Company name: Urban Holding UG** instead of USC Software UG (LICENSE, NOTICE, README, manifests, installer
+  banner, `/oc-doctor`, build banner, footers of built projects, API-contract header). The website address stays
+  `usc-software-ug.de` for now.
+- **Fewer tokens per build, same instructions.** A website build loads about a third less instruction text
+  (≈ 196k → 128k tokens before the later additions, `bench/token-budget.py --compare 1bcd602`), and the orchestrator conversation that is read again on every turn
+  shrinks by about two thirds. No rule was shortened or dropped.
+- **Every skill is loaded once per agent.** Agent frontmatters no longer preload bundled skills: Claude Code
+  injected their full text at startup, and Step 0 loaded the same text again with `skill-catalog.py read`
+  (the read `check-read` verifies). Every agent's Step 0 now says to load a skill once and apply it.
+- **Phase runners load their skill through the catalog only.** The template read `SKILL.md` directly and the
+  pasted `for-phase` list loaded it a second time.
+- **Spec work and the delivery report run in subagents.** spec-analyzer, domain-blueprints and stack-detector
+  run in an Opus spec runner that also fixes the spec against the spec gates; the orchestrator still
+  runs the gates for the verdict. delivery-reporter runs in a phase runner. Their text no longer stays in
+  the orchestrator conversation for the rest of the build.
+- **The orchestrator keeps what every build needs.** Game, ML, OS, mobile, voice and video dispatch moved to
+  `orchestrator/build-targets.md` (read only for those targets, routing table stays inline); the Phase 3b
+  integration steps and Docker templates moved to `orchestrator/integration.md`, read by that subagent.
+- Gate messages name the real cause: missing install is reported at once (no more "database not ready" retries),
+  a browser revision mismatch is fixed automatically, and `errors.txt` starts with "WAS IST PASSIERT".
+- The prompt is written to a file and read with `--prompt-file`; apostrophes and quotes no longer break commands.
+- Commits keep the signing git identity, so GitHub shows them as verified.
+- `blueprint.py`: a website with software in `--with` takes the duties of both.
+- The spec runner also runs `perf-gate.py`, `monitoring-check.py`, `i18n-check.py` (and `redesign.py` for
+  relaunches) and loads `craft` first; `stack-versions.py` also checks `orchestrator/`.
+
+## [1.20.0] — 2026-12-05
+
+A built project can change without losing its proof.
+
+### Added
+- **`/oc-change "<change>"`** (`commands/oc-change.md`): evolves a project OneCommand built. The request becomes a
+  change record with a baseline, a spec patch is written (new behaviour → new criteria, changed behaviour → the
+  criterion under its id with a new revision, removals with a reason), only the affected parts are rebuilt by the
+  Phase 2/3 agents, tests are written for the new and changed criteria only, the full gate runs, and the change
+  ends with a version bump, a CHANGELOG entry, a section in the delivery report and its own git branch. It asks
+  first only for removals, destructive migrations and changes to roles or prices.
+- **`hooks/change.py plan|show|apply|check|finish|abandon|list`**: records in `.onecommand/changes/CHG-###.json`
+  (baseline: git commit, spec hash, acceptance verdicts, version), the spec before each change in
+  `.onecommand/spec-history/`. `apply` refuses an empty patch, a feature or fix without a criterion, colliding or
+  out-of-order ids, a changed `source` tag, removals without a reason and replacing `acceptance_criteria` or
+  `api_contract` wholesale, then re-runs the Phase 1 validators and restores the spec when one fails. `check`
+  requires a full gate run after the change and fails on a regression (a criterion that passed at the baseline
+  fails now), a new or changed criterion without a passing test, a silent test edit, or a migration that drops or
+  retypes data without a declared data plan.
+- `retired_criteria`: criteria removed by a change keep their text, reason and change id; `blueprint.py check`
+  accepts a retired blueprint criterion instead of reporting it as dropped.
+- test-agent `MODE=change`; the delivery report points to `/oc-change`; Codex orchestrator change mode; `/oc-doctor`
+  checks the command.
+
+## [1.19.0] — 2026-12-05
+
+Fast on phones, and errors after go-live reach the team.
+
+### Added
+- **Phone visit in the gate** (`hooks/perf-gate.py`, stage `tour`, step `perf`): every static page of the spec loaded
+  like Lighthouse's mobile profile — 412×823, CPU 4× slower, 150 ms, 1.6 Mbit/s, no cache, a fresh browser per page,
+  the demo login for pages behind it. Measures FCP, LCP (with the element), CLS, TBT, requests and bytes per type
+  and checks them against `performance_budget.mobile`. The UI tour's desktop check measured 10 Mbit/s without
+  CPU slowdown, where a 1 MB hero image and 600 KB of JavaScript still passed.
+- **Audits with fixes** (warnings): images more than twice the shown size, JPEG/PNG over 100 KB, a lazy-loaded LCP
+  image, text files without gzip/brotli, static files without a long cache, blocking scripts in `<head>`,
+  third-party hosts. `.onecommand/perf/report.md` lists them per page with the biggest files.
+- **Lighthouse scores** when `performance_budget.lighthouse` sets minimums (websites from tier pro, apps on
+  enterprise): Lighthouse runs on the first three pages with Playwright's Chromium; acceptance-tester adds
+  `lighthouse` as a devDependency. Checked against Lighthouse 13.7.
+- **`perf-gate.py defaults --tier --kind app|website`**: the budget spec-analyzer writes into every web spec. The
+  `website` blueprint carries it per tier. WordPress sites get the phone visit in `wp-gate.py` too.
+- **error-monitoring skill** (Phase 3, spec `monitoring`): the official Sentry SDK reporting to a self-hosted
+  GlitchTip (errors, uptime checks, e-mail alerts, data on the customer's server). Covers the Next.js wiring
+  (`instrumentation.ts`, `onRequestError`, client through a tunnel, no build telemetry), a `scrubEvent` that
+  removes cookies, auth headers, form bodies, e-mail addresses and IBANs, a health route with a token-protected
+  probe, `.env.example`, `deploy.sh` setting `SENTRY_RELEASE`, and `deploy/monitoring/` with GlitchTip's compose
+  file (secrets from `.env`) and a setup guide with uptime checks, alerts, retention and the privacy-policy sentence.
+- **`hooks/monitoring-check.py`**: `static` (gate step `monitoring`) checks the wiring; `probe` (stage `tour`)
+  starts the production build against a local stand-in for GlitchTip and requires the probe error, no event
+  for a wrong token, and no cookie or Authorization header in the event. Checked against `@sentry/node` 10.78.
+- Delivery report: "Performance (Handy)" with the page table and Lighthouse scores, "Monitoring" with the
+  go-live checklist.
+
+### Changed
+- `performance_budget` also takes `mobile`, `lighthouse`, `pages` and `max_pages`; the UI tour accepts them.
+- The gate's `tour` stage runs the phone visit even when the spec has no `demo` section.
+
+## [1.18.0] — 2026-11-21
+
+Websites can show their product in 3D without getting slow.
+
+### Added
+- **web-3d skill** (`skills/web-3d`, by Urban Holding UG): 3D for websites and web apps, six kinds of scene: hero, product viewer
+  with AR (model-viewer), configurator, scroll scene, 3D data, background. Three.js with React Three Fiber and
+  Drei on Next.js, a bundled ES module on WordPress. It covers where models come from (the user's files incl.
+  CAD/FBX via Blender, code, CC0 with credits), gltf-transform optimisation (Meshopt, WebP, 2048 px), a
+  `Scene3D` wrapper (poster first, lazy import on scroll, reduced motion, error boundary and WebGL check),
+  canvas rules (no `Environment preset` or default fonts from a CDN, local Draco/KTX2 decoders, demand frame
+  loop, capped pixel ratio) and accessibility (HTML controls, aria-live summary, text twin of 3D data).
+- **`hooks/scene3d.py inspect|check`**: reads glTF/GLB with the standard library (size incl. external files,
+  triangles incl. GPU instancing, texture pixel size from PNG/JPEG/WebP/KTX2/AVIF headers, compression) and checks
+  every scene in `spec.media.scenes` against its budget, plus poster, reduced motion, no-WebGL fallback, lazy
+  loading, accessible name, configurator controls and credits. Writes `.onecommand/scene3d.json`.
+- **Phase 1:** spec-analyzer plans `media.scenes` when the prompt asks for 3D. **Phase 2:** the skill plan
+  assigns `web-3d` for those specs, the frontend agent builds the scenes and Phase 2 ends only when
+  `scene3d.py check` passes (Claude Code and Codex orchestrator).
+
+### Changed
+- The UI tour starts Chromium with SwiftShader, so WebGL also renders in headless screenshots on machines without a GPU instead of the
+  fallback.
+
+### Fixed
+- `threejs-builder`: the instanced trees were positioned in a `useMemo` before the ref existed, so all trees
+  stood at the origin; the rocks got new random positions on every render. Both are set once now.
+
+## [1.17.0] — 2026-11-21
+
+Built screens stop looking AI-generated.
+
+### Added
+- **unslop skill** (`skills/unslop`): [unslop](https://github.com/heydamir/unslop) by Damir Sokolovsky
+  ([@heydamir](https://x.com/heydamir)), CC BY 4.0, upstream commit `620163e`, bundled unchanged with its
+  references, reference images and scripts. It finds the usual tells (purple gradients, glows, gradient text, emoji
+  labels, "New ✨" badges, uppercase tracked labels, pulsing elements, uneven spacing), sets a direction from the
+  product and fixes the screen in nine passes: spacing, color, icons, copy, type, layout, details, visuals, motion.
+- **Phase 2:** the frontend-agent loads `unslop` on every web build, WordPress included (mandatory,
+  `check-read 2`). The five direction lines go into `.onecommand/design.md` next to the brief, and every page is
+  built by the passes.
+- **Phase 6:** an Unslop pass in `exceed-expectations` audits every page against `signs.md` with the tour
+  screenshots and fixes what it finds.
+- **Inside a build nobody is asked:** the direction is written down instead of waiting for approval,
+  unverifiable claims are removed and listed, and no paid image generation starts. OneCommand's own rules win
+  where they differ (self-hosted fonts, mono only for copyable values, motion from `emil`).
+- **`/unslop <screen, file or URL>`** runs the skill as written: audit, direction, wait for the user, then the
+  passes; a story video on request (Playwright and ffmpeg).
+
+### Fixed
+- `install.sh` excluded every file named `LICENSE` or `NOTICE` from the plugin copy, so bundled third-party skills
+  (emil, unslop) were installed without their licence. Only the repository root's files are excluded now.
+- CI: the end-to-end job runs on `ubuntu-24.04`. `ubuntu-latest` moved to 26.04, where the pinned Playwright
+  1.56.1 cannot install Chromium.
+
 ## [1.16.0] — 2026-10-12
 
 Updates arrive without anyone remembering them.

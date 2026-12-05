@@ -16,8 +16,8 @@ Am Ende JEDES Builds — egal ob erfolgreich oder mit Fehlern, egal ob alle Phas
 +==============================================================+
 |              ✅ OneCommand — Build Complete                   |
 +==============================================================+
-|  OneCommand — Built by USC Software UG                       |
-|  Copyright © 2026 USC Software UG                            |
+|  OneCommand — Built by Urban Holding UG                      |
+|  Copyright © 2026 Urban Holding UG                           |
 |  Alle Rechte vorbehalten · All rights reserved               |
 |                  >> usc-software-ug.de <<                    |
 +==============================================================+
@@ -41,6 +41,20 @@ This skill activates for ANY of the following — the user's translator may rewr
 
 **Rule:** If any of these appears alongside a project description → activate this skill immediately.
 
+## Change mode — evolving a built project
+
+When the current folder already has `.onecommand-spec.json` and the user asks for a change to it ("füg … hinzu",
+"ändere …", "/oc-change …", "der Export rechnet falsch"), do not rebuild: follow `commands/oc-change.md` of the
+plugin (`$OC_ROOT/commands/oc-change.md`, Codex runs every agent step itself). The core loop:
+```bash
+python3 "$OC_ROOT/hooks/change.py" plan --request "<request>" --kind feature|change|fix|design|content|removal
+# fill spec_patch, areas, affected_pages, migration, version_bump, summary in .onecommand/changes/CHG-###.json
+python3 "$OC_ROOT/hooks/change.py" apply
+# build only the affected parts, tests for new/changed criteria only
+bash "$OC_ROOT/hooks/quality-gate.sh" --stage all; python3 "$OC_ROOT/hooks/change.py" check
+python3 "$OC_ROOT/hooks/change.py" finish
+```
+
 ## Input
 
 Extract the project description from the user's message. Everything after the trigger word/phrase is the project prompt.
@@ -53,7 +67,7 @@ Display:
 ```
 +==============================================================+
 |              OneCommand — Build Starting (Codex)             |
-|   8 phases · Self-healing · Auto-exceed · USC Software UG    |
+|   8 phases · Self-healing · Auto-exceed · Urban Holding UG   |
 +==============================================================+
 
 Project: "<user prompt here>"
@@ -132,14 +146,18 @@ OC_ROOT="$HOME/.codex/skills/onecommand"   # install.sh syncs hooks/ here
 python3 "$OC_ROOT/hooks/acceptance-report.py" validate --spec .onecommand-spec.json
 python3 "$OC_ROOT/hooks/api-contract.py" validate --spec .onecommand-spec.json   # api_contract + metrics
 python3 "$OC_ROOT/hooks/ui-tour.py" validate --spec .onecommand-spec.json        # pages + demo logins
+python3 "$OC_ROOT/hooks/perf-gate.py" validate --spec .onecommand-spec.json       # performance_budget
+python3 "$OC_ROOT/hooks/monitoring-check.py" validate --spec .onecommand-spec.json # monitoring
 ```
-Exit 1 → fix the reported criteria / contract / demo section and validate again.
+Exit 1 → fix the reported criteria / contract / demo section and validate again. Every web build has
+`performance_budget` (`perf-gate.py defaults --tier pro --kind app|website`) and, with its own backend,
+`monitoring` (`spec-analyzer` → Performance budget and error monitoring); exit 3 means the section is missing.
 
 Special build types — check the spec and follow the matching skill as well:
 ```bash
 python3 -c "
 import json; s=json.load(open('.onecommand-spec.json'))
-print('ML:', 'ml' in s.get('build_targets', []), '· VOICE:', 'voice' in s, '· VIDEOS:', bool((s.get('media') or {}).get('videos')))
+print('ML:', 'ml' in s.get('build_targets', []), '· VOICE:', 'voice' in s, '· VIDEOS:', bool((s.get('media') or {}).get('videos')), '· SCENES:', bool((s.get('media') or {}).get('scenes')))
 "
 ```
 - **ML: True** (train a model): follow the `ml-builder` skill (data pipeline, from-scratch templates when
@@ -152,6 +170,8 @@ print('ML:', 'ml' in s.get('build_targets', []), '· VOICE:', 'voice' in s, '· 
   It must pass before Phase 2 ends. It also fails on TwiML `<Say>` and robotic speech engines.
 - **VIDEOS: True** (premium website): follow the `video-producer` skill, then check the result with
   `python3 "$OC_ROOT/hooks/video.py" check`.
+- **SCENES: True** (3D on a website): follow the `web-3d` skill, then check the result with
+  `python3 "$OC_ROOT/hooks/scene3d.py" check --project-dir .` (exit 0 before Phase 2 ends).
 
 **Skill plan — consider every available skill** (bundled and user-installed):
 ```bash
@@ -267,6 +287,9 @@ volumes:
 ```
 
 3. Create `Dockerfile` with Next.js standalone output.
+4. With a `monitoring` section: follow the `error-monitoring` skill (Sentry-compatible SDK → self-hosted GlitchTip,
+   DSN from the environment, scrubbing, health route with probe, `deploy/monitoring/`) until
+   `python3 "$OC_ROOT/hooks/monitoring-check.py" static --project-dir .` exits 0.
 
 **Marketing:**
 - `README.md` — Quick Start, env vars table, deploy instructions, tech stack
@@ -302,6 +325,10 @@ broken layout, a screen that looks generated rather than designed), fix them, re
 design audit (system fonts, code values, contrast, broken row lines, short sidebar) lists measured
 findings under "Design audit" — they stay open until a re-run no longer finds them. Done when
 `python3 "$OC_ROOT/hooks/ui-tour.py" review-status` exits 0.
+
+The same stage then measures the phone visit (`performance_budget`: 412×823, CPU 4× slower, 1.6 Mbit/s, no cache;
+LCP, CLS, TBT, bytes per type, Lighthouse scores) and sends the monitoring probe (`monitoring`). Fix what
+`.onecommand/perf/report.md` names in the app; never raise a budget value in the spec.
 
 With a `voice` section, the same stage plays every test call plus four built-in calls:
 - small talk ("Hallo?") must be answered, not "nicht verstanden";
@@ -420,8 +447,8 @@ lines = [
     '+==============================================================+',
     '|              ✅ OneCommand — Build Complete                   |',
     '+==============================================================+',
-    '|  OneCommand — Built by USC Software UG                       |',
-    '|  Copyright © 2026 USC Software UG                            |',
+    '|  OneCommand — Built by Urban Holding UG                      |',
+    '|  Copyright © 2026 Urban Holding UG                           |',
     '|  Alle Rechte vorbehalten · All rights reserved               |',
     '|                  >> usc-software-ug.de <<                    |',
     '+==============================================================+',

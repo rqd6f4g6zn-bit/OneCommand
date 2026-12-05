@@ -6,7 +6,10 @@ A WordPress site is only "done" when its theme and plugins are clean PHP, follow
 WordPress's security rules (escaping, nonces, prepared SQL, no direct file access),
 ship their fonts and assets themselves, and when the real site — WordPress core,
 the project's theme, plugins and demo content — runs and passes the acceptance tests
-and the UI tour (screenshots, design audit, performance budget).
+and the UI tour (screenshots, design audit, performance budget). A multilingual site
+(spec.locales) also passes hooks/i18n-check.py: gettext catalogs per language with
+compiled .mo files (step "i18n") and hreflang, html lang and a working language switch on
+the running site (step "i18n-live", stage tour).
 
 No Docker and no MySQL: the site runs on PHP's built-in server with the official
 SQLite database integration, WordPress core fetched once into ~/.onecommand/cache.
@@ -709,6 +712,12 @@ def playwright_config(project: Path) -> Path | None:
                  if (project / f"playwright.config.{ext}").exists()), None)
 
 
+def needs_i18n(spec: dict[str, Any]) -> bool:
+    """spec.locales, or the feature "i18n" (which then fails the i18n step until locales exist)."""
+    names = [str(f.get("name", f)) if isinstance(f, dict) else str(f) for f in spec.get("features") or []]
+    return spec.get("locales") is not None or "i18n" in names
+
+
 def cmd_gate(args: argparse.Namespace) -> int:
     project = Path(args.project_dir).resolve()
     spec = load_spec(project)
@@ -723,6 +732,11 @@ def cmd_gate(args: argparse.Namespace) -> int:
     ok = gate.problems("wordpress-standards", errors) and ok
     for w in warnings:
         gate.record("wordpress-standards", "warn", w)
+    multilingual = needs_i18n(spec)
+    if multilingual:
+        # gettext catalogs per language, compiled .mo, text domains, no text typed into templates
+        ok = gate.run("i18n", [sys.executable, str(HOOKS / "i18n-check.py"), "static", "--project-dir", str(project),
+                               "--spec", ".onecommand-spec.json"], 120) and ok
     if wp.get("build") and (project / "package.json").exists():
         ok = gate.run("build", ["bash", "-lc", str(wp["build"])], 900) and ok
     if args.stage != "static" and ok:
@@ -758,6 +772,16 @@ def cmd_gate(args: argparse.Namespace) -> int:
                 if args.stage in ("tour", "all"):
                     ok = gate.run("tour", [sys.executable, str(HOOKS / "ui-tour.py"), "run", "--project-dir", str(project),
                                            "--base-url", base, "--no-seed"], 1800) and ok
+                    if isinstance(spec.get("performance_budget"), dict):
+                        # The phone visit: Lighthouse's mobile profile against spec.performance_budget.mobile.
+                        ok = gate.run("perf", [sys.executable, str(HOOKS / "perf-gate.py"), "run", "--project-dir",
+                                               str(project), "--base-url", base], 1800) and ok
+                    if spec.get("locales") is not None:
+                        # html lang, hreflang, language switch (clicked) and screenshots per language
+                        ok = gate.run("i18n-live", [sys.executable, str(HOOKS / "i18n-check.py"), "live",
+                                                    "--project-dir", str(project), "--spec", ".onecommand-spec.json",
+                                                    "--base-url", base,
+                                                    "--out", str(project / ".onecommand" / "i18n")], 1800) and ok
                 debug_log = site / "wp-content" / "debug.log"
                 if debug_log.exists():
                     fatal = [line for line in debug_log.read_text(errors="replace").splitlines()

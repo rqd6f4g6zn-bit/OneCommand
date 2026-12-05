@@ -1,0 +1,15 @@
+{
+  "updated": "2026-12-05",
+  "node": {
+    "major": 24,
+    "docker_image": "node:24-alpine"
+  },
+  "postgres_image": "postgres:16-alpine",
+  "packages": {
+    "create-next-app": "16",
+    "shadcn": "4"
+  },
+  "retired": {
+    "shadcn-ui": "the package was renamed: use shadcn"
+  }
+}

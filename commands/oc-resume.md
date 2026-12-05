@@ -8,52 +8,43 @@ You are the OneCommand Resume handler. Restore full build context from disk and 
 
 ## Step 1: Check for active build
 
+Resolve the plugin root and ask the checkpoint script which build continues here. A build saved in **this
+folder** (`.onecommand/build-state/`) wins over the global "last build", so a second project started in between
+does not take the resume point away:
+
 ```bash
-python3 << 'EOF'
-import json, os, sys
-from datetime import datetime
-
-brain_dir = os.path.expanduser("~/.onecommand/brain")
-wm_path   = os.path.join(brain_dir, "working_memory.json")
-
-if not os.path.exists(wm_path):
-    print("STATUS: no_build")
-    sys.exit(0)
-
-try:
-    wm = json.load(open(wm_path))
-except Exception as e:
-    print(f"STATUS: error — {e}")
-    sys.exit(1)
-
-phases_done = wm.get("phases_completed", [])
-next_phase  = wm.get("current_phase", 1)
-
-if not phases_done or next_phase <= 1:
-    print("STATUS: no_active_build")
-else:
-    print(f"STATUS: resume phase={next_phase}")
-    print(f"PROJECT: {wm.get('project_name', '?')} ({wm.get('app_type', '?')})")
-    print(f"PHASES_DONE: {phases_done}")
-    print(f"BUILD_ID: {wm.get('build_id', '?')}")
-    pdir = wm.get("project_dir", "")
-    if pdir:
-        print(f"PROJECT_DIR: {pdir}")
+OC_ROOT=$(python3 - << 'EOF'
+import json, os
+from pathlib import Path
+cands = [os.environ.get("CLAUDE_PLUGIN_ROOT", "")]
+for wm in (Path.cwd() / ".onecommand/build-state/working_memory.json", Path.home() / ".onecommand/brain/working_memory.json"):
     try:
-        started = wm.get("started_at", "")
-        elapsed = int((datetime.now() - datetime.fromisoformat(started)).total_seconds() / 60)
-        print(f"ELAPSED: {elapsed} min")
-    except:
+        cands.append(json.loads(wm.read_text()).get("plugin_root", ""))
+    except (OSError, ValueError):
         pass
+try:
+    reg = json.loads((Path.home() / ".claude/plugins/installed_plugins.json").read_text())
+    cands.append(reg["plugins"]["onecommand@local"][0]["installPath"])
+except Exception:
+    pass
+cands += [str(Path.home() / ".claude/plugins/onecommand"), str(Path.home() / "OneCommand")]
+print(next((c for c in cands if c and (Path(c) / "hooks/checkpoint.py").exists()), ""))
 EOF
+)
+[ -n "$OC_ROOT" ] && python3 "$OC_ROOT/hooks/checkpoint.py" --project-dir . resume || echo "STATUS: error — plugin root not found, run /oc-doctor"
 ```
+
+`INTERRUPTED_FILES: N` lists files written after the unfinished phase began. They may be half-written: the
+phase agent must open each one and finish or rewrite it (Step 6).
 
 **If STATUS is `no_build` or `no_active_build`:**
 > "Kein aktiver Build gefunden. Starte einen neuen Build mit: `/onecommand \"dein Projekt\"`"
 
 Stop here.
 
-**If STATUS is `resume phase=N`:** continue with Step 2.
+**If STATUS is `resume phase=N`:** continue with Step 2. `phase=1` means the build was interrupted before its
+first checkpoint: continue Phase 1 of `commands/onecommand.md` (without `--new` on `checkpoint.py start`) and
+check the `INTERRUPTED_FILES` first.
 
 ## Step 2: Change to project directory
 
@@ -149,7 +140,7 @@ print(f"""
 |  Next phase : {str(next_phase):<3}/8  — continuing now                    |
 |  Done so far: {done:<1}/8 phases complete                         |
 |                                                              |
-|  All files on disk. No work will be repeated.               |
+|  Finished phases are kept. The open phase is checked.       |
 +--------------------------------------------------------------+
 """)
 EOF
@@ -170,7 +161,9 @@ Pick up **exactly** from the phase shown. Execute the remaining phases in order.
 
 **Rules:**
 - Skip every phase already in `phases_completed`
-- Skip files that already exist on disk — do not overwrite
+- Files from **completed** phases stay untouched. Files of the **interrupted** phase (`INTERRUPTED_FILES`, also
+  listed in the resume brief) are not trusted because they exist: pass the list to the phase agent with "open each
+  file, finish or rewrite what is incomplete, then continue the phase" — a crash can leave half a file behind
 - Do not ask the user for input — everything is in the resume brief
 - After every phase → checkpoint (context-manager CHECKPOINT + auto-clear SAVE, silent) and continue immediately — never stop for /clear
 - Run each phase in subagents exactly as `commands/onecommand.md` describes (pass `OC_ROOT` and `PROJECT_DIR`; resolve `OC_ROOT` from `working_memory["plugin_root"]`, or — for builds started before v1.4.0 — exactly like pre-flight step 4 of `commands/onecommand.md`)

@@ -209,7 +209,7 @@ def site_part(b: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def in_scope(rule: dict[str, Any], scope: str) -> bool:
-    return rule.get("scope", "all") in ("all", scope)
+    return scope == "both" or rule.get("scope", "all") in ("all", scope)
 
 
 def detect(prompt: str) -> dict[str, Any]:
@@ -250,7 +250,17 @@ def detect(prompt: str) -> dict[str, Any]:
 
 
 def cmd_detect(args: argparse.Namespace) -> int:
-    result = detect(args.prompt)
+    prompt = args.prompt
+    if args.prompt_file:
+        try:
+            prompt = Path(args.prompt_file).expanduser().read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            print(f"[blueprint] prompt file not readable: {exc}", file=sys.stderr)
+            return 2
+    if not prompt:
+        print("[blueprint] detect needs --prompt or --prompt-file", file=sys.stderr)
+        return 2
+    result = detect(prompt)
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=False))
     else:
@@ -315,6 +325,7 @@ def expand(bp: dict[str, Any], tier: str, exclude: dict[str, str], project_name:
            platform: str | None = None) -> dict[str, Any]:
     with_bps, context_bps = with_bps or [], context_bps or []
     scope = scope_of(bp)
+    rule_scope = "both" if scope == "website" and any(scope_of(b) == "software" for b in with_bps) else scope
     # A website for an industry: the industry's website block adds its guest-facing modules (menu, opening hours,
     # booking …), renames the generic pages and leaves out website modules that do not fit (with the reason).
     site_parts = [sp for b in context_bps if scope == "website" for sp in [site_part(b)] if sp]
@@ -403,8 +414,9 @@ def expand(bp: dict[str, Any], tier: str, exclude: dict[str, str], project_name:
         # Seeds .onecommand/design.md (oc-frontend-design): adapt to the customer's brand, do not copy blindly.
         "design_direction": design,
         # Duties are filtered by what is built: a restaurant website owes the allergen list, not the cash register.
+        # A website that ships with the business's software (redesign: website --with <industry> --with crm) owes both.
         "compliance": unique([{k: v for k, v in r.items() if k not in ("tier", "scope")} for b in [*sources, *context_bps]
-                              for r in b.get("compliance", []) if in_tier(r, tier) and in_scope(r, scope)],
+                              for r in b.get("compliance", []) if in_tier(r, tier) and in_scope(r, rule_scope)],
                              key=lambda r: r["rule"]),
         "integrations": {k: unique([x for b in integrations_from for x in (b.get("integrations") or {}).get(k, [])],
                                    key=lambda x: x)
@@ -412,6 +424,10 @@ def expand(bp: dict[str, Any], tier: str, exclude: dict[str, str], project_name:
         "acceptance_criteria": criteria,
         **extra,
     }
+    if "i18n" in draft["features"]:
+        # Languages the gate checks (hooks/i18n-check.py); spec-analyzer adjusts them to the prompt.
+        lang = draft["ui_language"]
+        draft["locales"] = {"default": lang, "supported": [lang, "en" if lang != "en" else "de"], "routing": "prefix"}
     if platform == "wordpress":
         wordpressify(draft, [bp, *with_bps])
     elif platform == "custom":
@@ -522,6 +538,11 @@ def check(spec: dict[str, Any]) -> tuple[list[str], list[str]]:
     features = set(spec.get("features") or [])
     criteria = spec.get("acceptance_criteria") or []
     sources = {c.get("source") for c in criteria if isinstance(c, dict)}
+    # A criterion retired by a change request (/oc-change, hooks/change.py) with its reason is not "dropped".
+    for c in spec.get("retired_criteria") or []:
+        if isinstance(c, dict) and c.get("source") and str(c.get("reason") or "").strip():
+            sources.add(c["source"])
+            notes.append(f"criterion {c['source']} retired by {c.get('change', 'a change')}: {c['reason']}")
     blueprints = [bp] + [load(i) for i in ref.get("with") or []]
     if scope_of(bp) == "website":
         for i in ref.get("context") or []:
@@ -617,7 +638,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("list").set_defaults(func=cmd_list)
 
     p = sub.add_parser("detect")
-    p.add_argument("--prompt", required=True)
+    p.add_argument("--prompt")
+    p.add_argument("--prompt-file", help="read the prompt from a file — safe for quotes, apostrophes and $ signs")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_detect)
 

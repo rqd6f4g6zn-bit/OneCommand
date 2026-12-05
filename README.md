@@ -1,10 +1,15 @@
 # OneCommand
 
-**by [USC Software UG](https://usc-software-ug.de)**
+**by [Urban Holding UG](https://usc-software-ug.de)**
 
 Build complete, production-ready software systems from a single prompt.
 
 One command. Eight phases. Working software.
+
+**Neu hier? → [Schnellstart auf Deutsch](docs/SCHNELLSTART.md)** — Installation, erster Build, Dauer und Kosten,
+Fehlerbehebung. · New here? Install below, then `/onecommand "<what you want>"`: a build takes about 50 minutes
+and roughly 7–10 USD of model usage, asks at most one question and ends with a verdict you can trust —
+"Build Complete · verified" or "NOT VERIFIED" with the reason.
 
 <p align="center">
   <img src="docs/showcase/crm/02-dashboard.png" alt="NovaCRM — built from the prompt “CRM auf höchstem Niveau”" width="860">
@@ -184,6 +189,78 @@ python3 hooks/video.py render --plan video/plan.json --out-dir public/videos
 python3 hooks/video.py check public/videos                   # formats, faststart, silent loops, budget
 ```
 
+## 3D on Websites
+
+"Webseite mit drehbarem 3D-Produkt", "Konfigurator", "3D-Hero" or "mit AR" adds scenes to `media.scenes`, and
+the `web-3d` skill builds them: a 3D hero, a product viewer with AR (model-viewer), a configurator whose options
+are real buttons and whose choice lands in the URL and the cart, a scroll-driven scene, 3D data or an animated
+background. Three.js with React Three Fiber on Next.js, a bundled module on WordPress. Models are your own
+files (CAD and FBX converted to glTF), built in code, or CC0 with a credits entry, and always optimised with
+gltf-transform.
+
+Every scene starts as a poster image, loads three.js only when it scrolls into view, keeps still for visitors
+who switched motion off, falls back to the poster without WebGL and loads nothing from third-party servers.
+`hooks/scene3d.py` checks that before Phase 2 ends:
+
+```bash
+python3 hooks/scene3d.py inspect public/models/sneaker.glb   # KB, triangles, textures, compression
+python3 hooks/scene3d.py check --project-dir .               # every scene in media.scenes
+```
+
+Games are a different build type (`game-engine-selector`, `threejs-builder`). The `web-3d` skill and
+`hooks/scene3d.py` are by Urban Holding UG.
+
+## Changing a Built Project
+
+A delivered project keeps changing: "Online-Zahlung dazu", "Farben wie im neuen Logo", "der Export rechnet
+falsch". `/oc-change "<change>"` in the project folder does not rebuild and does not patch by hand:
+
+1. **Plan** — the change becomes a patch to the spec: new behaviour gets new acceptance criteria, changed
+   behaviour changes its criterion (same id, new revision), removed behaviour needs a reason.
+2. **Build** — only the affected parts (frontend, backend, database migration, integrations), in the
+   project's own components and design; tests only for the new and changed criteria.
+3. **Prove** — the full gate runs, and `hooks/change.py check` fails when any criterion that passed before
+   the change fails now, when a new criterion has no passing test, or when a migration would drop data that
+   the change did not plan for.
+4. **Finish** — version bump, CHANGELOG entry, a section in the delivery report, its own git branch.
+
+```bash
+python3 hooks/change.py plan --request "Online-Zahlung mit Stripe" --kind feature
+python3 hooks/change.py apply      # after the spec patch is written
+python3 hooks/change.py check      # after the build and quality-gate.sh --stage all
+python3 hooks/change.py list       # every change with its status and version
+```
+
+## Fast on Phones
+
+Every web build gets a performance budget, and the gate measures it the way Google does: every page loaded
+on a phone (412×823, CPU four times slower, 150 ms, 1.6 Mbit/s, no cache). LCP, FCP, CLS, blocking time,
+JavaScript, CSS, fonts, images, total weight and requests must stay within `performance_budget.mobile`;
+Lighthouse scores within `performance_budget.lighthouse` (websites from tier pro). The report names the
+largest element, the biggest files and the fix for each problem: an image four times too large, a lazy hero
+image, a script that blocks the first paint, files without compression or cache headers, fonts from a
+third-party server.
+
+```bash
+python3 hooks/perf-gate.py defaults --tier pro --kind website   # the budget spec-analyzer writes
+python3 hooks/perf-gate.py run --project-dir .                  # phone visit → .onecommand/perf/report.md
+```
+
+## Error Monitoring
+
+Errors after go-live reach the team, not only the visitor. Every web build with a backend reports to a
+self-hosted [GlitchTip](https://glitchtip.com) (errors, uptime checks and e-mail alerts in one service, data on
+the customer's server) through the official Sentry SDK: the DSN only from the environment, no IP addresses,
+cookies or form data in the reports, a health route, and `deploy/monitoring/` with the compose file and a
+step-by-step setup. The gate proves it: it starts the production build against a local stand-in for
+GlitchTip, sends a test error through a token-protected probe and checks that it arrives without the
+visitor's cookie or login header.
+
+```bash
+python3 hooks/monitoring-check.py static --project-dir .   # wiring
+python3 hooks/monitoring-check.py probe --project-dir .    # test error through the production build
+```
+
 ## WordPress Websites
 
 Websites are built the way the customer wants. When the prompt does not say, OneCommand asks once: **custom
@@ -204,12 +281,28 @@ gets that industry's own pages: menu with allergens for a restaurant, practice a
 a law firm, listings with energy data for an estate agent. See
 [the WordPress showcase](docs/showcase/wordpress-restaurant/README.md), built from one sentence.
 
+## Goes Live, Tested
+
+`/oc-ship` deploys the finished build to **Vercel**, **Fly.io**, **Hetzner** (any server with Docker
+Compose) or **Coolify** — and only calls it live when the public URL passes:
+
+- **SSL**: trusted certificate, TLS 1.2+, enough days left; `http://` redirects to `https://`
+- **Security headers**: HSTS, Content-Security-Policy, nosniff, frame protection, Referrer-Policy
+- **Impressum and Datenschutz**: linked from the home page, reachable, no placeholders, the operator's name
+- **No mixed content**, every public page and the health endpoint answer
+- **Acceptance tests tagged `@live`** (read-only) run against production
+
+A failing check rolls the platform back to the release that was live before and checks that one again.
+`/oc-ship plan` lists what is still missing (token, server, domain), `/oc-ship check <url>` tests any site,
+`/oc-ship rollback` restores by hand. Tokens stay in your environment; on Hetzner the `.env` never
+leaves the server.
+
 ## Knows the Domain
 
-Short prompts are enough. OneCommand ships 18 domain blueprints — **products** (CRM, online shop, appointment
+Short prompts are enough. OneCommand ships 23 domain blueprints — **products** (CRM, online shop, appointment
 booking, helpdesk, project management, invoicing, AI phone assistant, corporate/premium website, recruiting,
 warehouse) and **industries** (notary, law firm, tax advisor, medical practice, property management, real-estate
-agency, trades, restaurant). Each holds what a professional in that field expects: modules with acceptance criteria,
+agency, trades, restaurant, hair & beauty salon, fitness studio, hotel & holiday flat, club, craft shop). Each holds what a professional in that field expects: modules with acceptance criteria,
 legal duties with their source, honest integrations (what an app cannot connect to) and a design direction for the
 industry. "Software für unser Notariat" or "Webseite für unser Restaurant" is a complete brief. For any other
 industry the spec must carry a researched domain brief before the build starts.
@@ -247,6 +340,16 @@ python3 bench/run.py compare bench/baselines/v1.5.0.json bench/results/<run-id>/
 
 Run it before and after changing a skill or agent — a lower score is a regression.
 
+One green build proves little. `--repeat 3` builds every prompt three times and reports mean, spread and pass
+rate per prompt; a prompt counts as repeatable when every run is verified and the quality score moves by at
+most 10 points. The **quality score** separates green builds from each other: it starts at 100 and loses
+points for design findings of the UI tour, open review items, tests that only half prove their criterion,
+flaky tests and healing rounds.
+
+```bash
+python3 bench/run.py run --set core --repeat 3 --skip-permissions   # 9 builds, ~8 h
+```
+
 Headless builds (`claude -p '/onecommand:onecommand "…"'`) should set
 `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`: Claude Code can run parallel phase agents in the background,
 and without it the CLI stops waiting after 600 s. `bench/run.py` sets it.
@@ -255,6 +358,17 @@ and without it the CLI stops waiting after 600 s. `bench/run.py` sets it.
 |---|---|---|---|---|
 | Notes app (v1.5.0) | 2 sentences | 100 | 18/18 | 50 min |
 | CRM enterprise (v1.6.0) | "CRM auf höchstem Niveau" | 100 | 43/43 | 50 min |
+
+## Troubleshooting
+
+| Symptom | Meaning | What to do |
+|---|---|---|
+| Build interrupted (terminal closed, limit reached) | State is saved in the project after every phase | `/oc-resume` inside the project folder — also when another build ran in between |
+| "NOT VERIFIED" at the end | Gate, screenshot review or design review did not pass | `/oc-resume`; `.onecommand/gate/errors.txt` starts with what happened and the next step |
+| `OC_ROOT=NOT_FOUND` | Claude Code cannot find the plugin | re-run `./install.sh`, restart Claude Code, `/oc-doctor` |
+| "node_modules is missing" | A gate stage ran without the install | run the gate with `--stage all` |
+| Browser revision mismatch | `@playwright/test` and the installed browser differ | the gate pins the matching version itself; otherwise `npx playwright install chromium` |
+| "tests do not prove their criterion" | Green tests that checked nothing | none — the build rewrites them; the gate no longer accepts them |
 
 ## Output
 
@@ -271,13 +385,17 @@ and without it the CLI stops waiting after 600 s. `bench/run.py` sets it.
 | Command | Description |
 |---------|-------------|
 | `/onecommand "<prompt>"` | Build a complete software system |
+| `/oc-change "<change>"` | Evolve a built project: own criteria for the change, only affected parts rebuilt, full gate, no regression |
 | `/onecommand-status` | Show current build phase progress |
 | `/oc-save` | Save build state so `/clear` is safe at any moment |
 | `/oc-resume` | Continue an interrupted build from the last phase |
 | `/oc-doctor` | Diagnose the installation and print exact fixes |
 | `/oc-skills [topic]` | Skill library: every bundled and installed skill, searchable by topic |
 | `/emil <task>` | Emil Kowalski's design-engineering skills in one command: polish, animations (build, review, audit, performance), native feel on phones, worst-case data, prototypes |
+| `/unslop <screen, file or URL>` | Damir Sokolovsky's unslop: turns vibecoded, AI-looking UI into a designed interface — slop audit, direction, nine passes, story video on request |
+| `/oc-redesign <url> [wishes]` | Relaunch an existing website: read it, research the operator (public business info, every fact with source), rebuild it with admin software and CRM |
 | `/oc-update` | Install the latest OneCommand now (also happens automatically) |
+| `/oc-ship` | Deploy to Vercel, Fly.io, Hetzner or Coolify, test the live URL, roll back on failure |
 
 Builds are written to `~/Desktop/<ProjectName>` — never into the plugin folder. If the current
 directory already contains a OneCommand spec, that directory is used instead (resume case).
@@ -285,7 +403,7 @@ directory already contains a OneCommand spec, that directory is used instead (re
 ## Requirements
 
 - **Claude Code** with this plugin installed
-- **Node.js 20+**
+- **Node.js 22+** (24 recommended; generated projects target the versions in `hooks/stack-versions.json`)
 - **python3** and **rsync** (for `install.sh`)
 - **Codex CLI** for backend generation: `/codex:setup` (recommended, not required)
 - **Required plugins**: `superpowers`, `marketing-skills`
@@ -298,6 +416,6 @@ Every run stores learned patterns in `~/.onecommand/memory/`. Over time, OneComm
 ---
 
 <p align="center">
-  <b>OneCommand</b> — built by <a href="https://usc-software-ug.de"><b>USC Software UG</b></a><br>
-  <sub>Copyright © 2026 USC Software UG · Alle Rechte vorbehalten · All rights reserved</sub>
+  <b>OneCommand</b> — built by <a href="https://usc-software-ug.de"><b>Urban Holding UG</b></a><br>
+  <sub>Copyright © 2026 Urban Holding UG · Alle Rechte vorbehalten · All rights reserved</sub>
 </p>

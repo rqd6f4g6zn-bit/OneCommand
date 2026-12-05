@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 # OneCommand — Installer
-# USC Software UG — usc-software-ug.de
+# Urban Holding UG — usc-software-ug.de
 # =============================================================================
 # Idempotent: safe to run multiple times.
 # Files are synced by content, so re-running after `git pull` picks up every
@@ -13,7 +13,7 @@
 set -euo pipefail
 
 PLUGIN_NAME="onecommand"
-PLUGIN_VERSION="1.16.0"
+PLUGIN_VERSION="1.21.0"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 DRY_RUN=false
@@ -148,7 +148,7 @@ write_if_missing() {
 echo ""
 rule
 box "OneCommand — Installer v${PLUGIN_VERSION}"
-box "USC Software UG · usc-software-ug.de"
+box "Urban Holding UG · usc-software-ug.de"
 [ "$DRY_RUN" = true ] && box "DRY RUN — nothing will be written"
 rule
 
@@ -178,7 +178,7 @@ for manifest in "$REPO_ROOT/.claude-plugin/plugin.json" "$REPO_ROOT/commands/one
                 "$REPO_ROOT/hooks/playwright-pin.py" "$REPO_ROOT/hooks/blueprint.py" \
                 "$REPO_ROOT/hooks/api-contract.py" "$REPO_ROOT/hooks/ui-tour.py" \
                 "$REPO_ROOT/hooks/ml-gate.py" "$REPO_ROOT/hooks/video.py" "$REPO_ROOT/hooks/dataset.py" \
-                "$REPO_ROOT/hooks/call-sim.py"; do
+                "$REPO_ROOT/hooks/call-sim.py" "$REPO_ROOT/hooks/perf-gate.py" "$REPO_ROOT/hooks/monitoring-check.py"; do
   if [ ! -f "$manifest" ]; then
     err "Not a OneCommand checkout: $manifest missing (REPO_ROOT=$REPO_ROOT)"
     exit 1
@@ -310,6 +310,7 @@ CLAUDE_COMMANDS_DIR="$CLAUDE_DIR/commands"
 run mkdir -p "$CLAUDE_PLUGINS_DIR" "$CLAUDE_COMMANDS_DIR"
 
 # Plugin copy — content-synced, so upgrades never depend on a version bump.
+# LICENSE/NOTICE are excluded at the root only: bundled third-party skills (emil, unslop) keep theirs.
 sync_dir "${REPO_ROOT}/" "$OC_CLAUDE_DIR/" "Claude Code plugin files → $(tilde "$OC_CLAUDE_DIR")" \
   --delete \
   --exclude='.git' \
@@ -318,8 +319,8 @@ sync_dir "${REPO_ROOT}/" "$OC_CLAUDE_DIR/" "Claude Code plugin files → $(tilde
   --exclude='install.sh' \
   --exclude='.codex-plugin' \
   --exclude='README.md' \
-  --exclude='LICENSE' \
-  --exclude='NOTICE' \
+  --exclude='/LICENSE' \
+  --exclude='/NOTICE' \
   --exclude='docs' \
   --exclude='tests' \
   --exclude='bench' \
@@ -549,16 +550,20 @@ fi
 section "[ 4/4 ] Verifying bundled skills"
 
 BUNDLED_SKILLS=(
+  "craft"
   "oc-frontend-design"
   "emil"
   "wordpress-builder"
   "oc-ui-ux"
   "oc-marketing"
+  "web-3d"
+  "unslop"
   "app-icon-generator"
   "spec-analyzer"
   "stack-detector"
   "self-healer"
   "live-integrations"
+  "error-monitoring"
   "codex-setup"
   "cross-agent-sync"
   "automation-installer"
@@ -579,6 +584,7 @@ BUNDLED_SKILLS=(
   "21st-components"
   "acceptance-tester"
   "domain-blueprints"
+  "redesign"
   "ml-builder"
   "video-producer"
   "voice-agent"
@@ -656,8 +662,8 @@ if [ "$all_ok" = true ]; then
   box "Codex       : ~/.codex/skills/onecommand/"
   box "Memory      : ~/.onecommand/memory/"
   box ""
-  box "OneCommand — Built by USC Software UG"
-  box "Copyright © 2026 USC Software UG"
+  box "OneCommand — Built by Urban Holding UG"
+  box "Copyright © 2026 Urban Holding UG"
   box "Alle Rechte vorbehalten · All rights reserved"
   box ">> usc-software-ug.de <<"
   rule

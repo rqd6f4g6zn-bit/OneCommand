@@ -87,7 +87,7 @@ def test_models_use_aliases_not_pinned_ids(path: Path):
 
 
 def test_no_personal_names_or_machine_paths():
-    """Docs, skills and install instructions name the company (USC Software UG), never a person
+    """Docs, skills and install instructions name the company (Urban Holding UG), never a person
     or the home directory of one machine."""
     personal = re.compile(r"/Users/[A-Za-z][^/\s]*|g\.urban|geronemo", re.I)
     tracked = subprocess.run(["git", "ls-files"], cwd=REPO, capture_output=True, text=True).stdout.split()
@@ -149,7 +149,7 @@ def test_diffusion_template_compiles_and_is_from_scratch():
 
 
 
-@pytest.mark.parametrize("marker", ["call-sim.py", "voice-agent", "ml-builder", "video-producer", "<Say>"])
+@pytest.mark.parametrize("marker", ["call-sim.py", "voice-agent", "ml-builder", "video-producer", "scene3d.py", "web-3d", "<Say>"])
 def test_codex_skill_covers_every_build_type(marker):
     """The Codex orchestrator must not fall behind the Claude Code one for special build types."""
     codex = (REPO / ".codex-plugin" / "skills" / "onecommand" / "SKILL.md").read_text(encoding="utf-8")

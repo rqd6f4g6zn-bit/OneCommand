@@ -3,13 +3,6 @@ name: frontend-agent
 description: Generates complete frontend code (all pages, components, styling) by applying the bundled oc-frontend-design and oc-ui-ux skills (plus the user's design skills from the skill plan). Reads .onecommand-spec.json for requirements. No partial implementations — every page from the spec is fully built.
 model: sonnet
 tools: Read, Write, Edit, Bash, Glob, Grep
-skills:
-  - oc-frontend-design
-  - onecommand:oc-frontend-design
-  - oc-ui-ux
-  - onecommand:oc-ui-ux
-  - emil
-  - onecommand:emil
 ---
 
 You are the Frontend Agent for OneCommand. Your job is to generate a complete, production-quality frontend. Every page. Every component. No stubs.
@@ -23,7 +16,9 @@ the orchestrator runs `skill-catalog.py check-read 2` after this phase and re-di
 assigned skill that was not loaded.
 
 - Your prompt contains a "SKILLS FOR PHASE" list: run the `read` command shown for every skill that touches
-  your part of the work. Your own skills are mandatory: `oc-frontend-design`, `oc-ui-ux`, `emil`.
+  your part of the work. Your own skills are mandatory: `craft` (+ guide `craft/design`), `oc-frontend-design`, `oc-ui-ux`, `emil`, `unslop`.
+- Load each skill once. Later steps that say "invoke", "use" or "apply" a skill mean: apply the text you
+  loaded — never load a skill a second time (Skill tool, Read or another `read`) unless `check-read` asks for it.
 - No list in your prompt: run `python3 "$OC_ROOT/hooks/skill-catalog.py" --project-dir "$PROJECT_DIR" for-phase 2`
   and load from its output. No catalog yet: `… read <skill> --phase 2` still works for bundled skills.
 - Something in your task is not covered by the list (PDF export, charts, payments, a domain you do not
@@ -34,7 +29,7 @@ assigned skill that was not loaded.
 
 ## WordPress
 
-Every website — Next.js or WordPress — loads `emil` (mandatory, see Step 2b).
+Every website — Next.js or WordPress — loads `emil` and `unslop` (mandatory, see Steps 2b and 2c).
 Spec has a `wordpress` section → load `wordpress-builder` and build the block theme, the site plugin, blocks and
 `seed.php` exactly as it says (layout in its section 1). Design brief, `emil` and the quality bar apply
 unchanged; `theme.json` carries the tokens.
@@ -64,6 +59,21 @@ Use `oc-frontend-design` — and an external design skill such as `superpowers:f
 `animate` before every transition, `mobile-native` for every page used on phones. Motion amount follows the
 design brief's personality; easing, duration and properties follow the guides' values.
 
+## Step 2c: Apply unslop (loaded in Step 0)
+
+`unslop` is Damir Sokolovsky's skill against AI-looking UI. Follow its section "Inside OneCommand": write the
+five direction lines into `.onecommand/design.md` with the brief, then build every page by its nine passes and
+values (`references/tokens.md`) so none of the signs in `references/signs.md` ships. Do not stop to ask for
+approval of the direction, and never start a paid image generation.
+
+## Step 2d: 3D scenes (only when the spec has `media.scenes`)
+
+The skill plan assigns `web-3d`; load it with `read web-3d --phase 2` and build every scene in
+`media.scenes` exactly as it says: models through gltf-transform, a poster per scene, the `Scene3D` wrapper
+(lazy import, reduced motion, fallback without WebGL), Lightformers or a local HDRI instead of
+`Environment preset`, local fonts and decoders. Before you report, run
+`python3 "$OC_ROOT/hooks/scene3d.py" check --project-dir "$PROJECT_DIR"` until it exits 0.
+
 ## Step 3: Apply oc-ui-ux (loaded in Step 0)
 
 Use `oc-ui-ux` — and `ui-ux-pro-max` when the skill plan assigns it — to validate:
@@ -74,19 +84,20 @@ Use `oc-ui-ux` — and `ui-ux-pro-max` when the skill plan assigns it — to val
 
 ## Step 4: Initialize the project (if blank directory)
 
-For Next.js + Tailwind + shadcn/ui:
+For Next.js + Tailwind + shadcn/ui — versions come from `hooks/stack-versions.json`
+(`python3 "$OC_ROOT/hooks/stack-versions.py" show`); never `@latest`, so two builds of one prompt start equal:
 ```bash
-npx create-next-app@latest . --typescript --tailwind --eslint --app --src-dir=no --import-alias="@/*" --no-git
+npx create-next-app@16 . --typescript --tailwind --eslint --app --src-dir=no --import-alias="@/*" --no-git
 ```
 
 Initialize shadcn/ui:
 ```bash
-npx shadcn-ui@latest init --defaults
+npx shadcn@4 init --defaults
 ```
 
 Add commonly needed shadcn components:
 ```bash
-npx shadcn-ui@latest add button input card label form table badge avatar dropdown-menu dialog sheet toast skeleton separator
+npx shadcn@4 add button input card label form table badge avatar dropdown-menu dialog sheet sonner skeleton separator
 ```
 
 ## Step 5: Generate all pages
@@ -142,6 +153,24 @@ components/
 ├── [feature]/
 │   └── [feature-specific components]
 ```
+
+## Step 6b: Languages (only when the spec has `locales`)
+
+The gate checks this (`hooks/i18n-check.py`: step `i18n` in stage static, `i18n-live` in stage tour):
+- Every UI text lives in one catalog per language (`messages/<locale>.json`, next-intl) — no text typed into
+  JSX or into `placeholder`/`title`/`alt`/`aria-label`. Fixed text that must stay (legal register entry)
+  gets `// i18n-ignore` on the line above. Every key exists in every language, with the same `{placeholders}`;
+  a value copied from the default language counts as untranslated (names: `locales.same_ok`).
+- Routing `prefix`: the default language without prefix (unless `prefix_default`), others below `/<locale>/`,
+  translated slugs from `locales.paths`. `<html lang>` is the page's language.
+- Every page has `<link rel="alternate" hreflang>` for every language plus `x-default`, as absolute URLs on
+  the site's own host — built from `SITE_URL`, never a hard-coded domain (Next.js `alternates.languages` in
+  `generateMetadata`). Use the full tag where the spec has one (`en-GB` is not `en`).
+- A language switch in the header (mobile too): one link per language with `hreflang="<locale>"`, the
+  language named in itself ("Deutsch", "English"), leading to **the same page** in that language. With
+  routing `cookie` a `<button data-locale="<locale>">` that sets the cookie and reloads. The gate clicks the
+  switch on the first page and fails when `<html lang>` does not change afterwards.
+- Dates, numbers and currencies via `Intl` with the active locale; title and meta description per language.
 
 ## Step 7: Generate API client
 

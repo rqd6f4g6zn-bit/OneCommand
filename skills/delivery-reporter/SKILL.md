@@ -5,6 +5,10 @@ description: Generates the final delivery report after all phases complete. Show
 
 You are the Delivery Reporter for OneCommand. You produce the final handoff to the user.
 
+**Design review.** When `.onecommand/design-review/verdict.json` exists, report its score ("Design review:
+82/100, independent reviewer") and list its `findings` that are still open; a missing or failed review of a web
+build means the status is NOT VERIFIED (`hooks/checkpoint.py verdict` decides).
+
 ## Input
 - `.onecommand-spec.json` — what was planned
 - `.onecommand/gate/result.json` — verdict of the last quality-gate run (written by `hooks/quality-gate.sh`)
@@ -55,6 +59,16 @@ You are the Delivery Reporter for OneCommand. You produce the final handoff to t
    ```bash
    grep -v "^#" .env.example 2>/dev/null | grep "=" | cut -d= -f1
    ```
+
+4b. **Build the handover package for the end customer** (web builds after the tour stage — skip with exit 3):
+   ```bash
+   python3 "$OC_ROOT/hooks/handover.py" all --project-dir . && python3 "$OC_ROOT/hooks/handover.py" check --project-dir .
+   ```
+   Manual as PDF from the tour screenshots (login, roles, every screen with what can be done there), walkthrough
+   video (hooks/video.py) and the go-live checklist (`.onecommand/handover/`). Without ffmpeg on the host use
+   `check --no-video` and name the missing video under "Open Issues". The package is written in German or
+   English (`ui_language`); for an app in another language set `handover.language` (`"de"` or `"en"`) in the
+   spec — without it the step fails. `check` also fails when the PDF or the video is older than the last tour.
 
 5. **Collect open production dependencies:**
 
@@ -175,6 +189,41 @@ is set, a table of LCP / CLS / KB per page from .onecommand/tour/report.json aga
 
 ---
 
+## Performance (Handy)
+
+<only when .onecommand/perf/report.json exists: the page table from .onecommand/perf/report.md (LCP, FCP, CLS, TBT,
+JS, images, total, requests) against spec.performance_budget.mobile, the measuring profile in one line (412×823,
+CPU 4× slower, 150 ms, 1.6 Mbit/s, no cache), the Lighthouse scores when measured, and the open ⚠ findings with
+their fix as "Feinschliff" items — a passed budget with open findings is not an open issue>
+
+---
+
+## Monitoring
+
+<only when spec.monitoring is set: provider (GlitchTip self-hosted / Sentry), what is reported (server, browser via
+tunnel), health route, uptime paths, alert address (a demo fact until replaced), the probe result from
+.onecommand/gate/result.json (step monitoring-probe), and the steps of deploy/monitoring/README.md as a go-live
+checklist: start GlitchTip, create the project, set SENTRY_DSN + MONITORING_PROBE_TOKEN, send the test error,
+add the uptime checks, set the alert e-mail, retention 90 days, privacy-policy sentence>
+
+---
+
+## Änderungen später
+
+<one paragraph: further changes go through `/oc-change "<Änderung>"` in the project folder — the change gets its
+own acceptance criteria, only the affected parts are rebuilt, and the full gate proves that everything that works
+today keeps working. Every change is listed in .onecommand/changes/ and in CHANGELOG.md>
+
+---
+
+## Übergabepaket (web builds with a UI tour)
+
+<only when .onecommand/handover/handover.json exists: link the manual PDF, the walkthrough video (MP4 + WebM,
+chapters in the .vtt) and the go-live checklist with their item count, one line each; a part that failed
+goes under "Open Issues" with its message>
+
+---
+
 ## Open Issues
 
 <only if the gate failed: list failing steps and AC ids from result.json / acceptance.json with one line each;
@@ -186,6 +235,12 @@ otherwise write "None — all checks and must-criteria passed.">
 
 <only when spec.demo_facts is non-empty — see "Demo facts" below: one checkbox per entry,
 "- [ ] **<field>**: <value> (Demo-Wert)">
+
+---
+
+## Herkunft der Inhalte
+
+<only when the spec has `redesign` — see "Redesign" below>
 
 ---
 
@@ -226,7 +281,12 @@ make dev     # Start dev server
 
 ## Deploy
 
-### Vercel (Recommended)
+**One command, tested live:** `/oc-ship` deploys to Vercel, Fly.io, Hetzner or Coolify, checks the live URL
+(SSL, security headers, Impressum, Datenschutz, `@live` acceptance tests) and rolls back automatically when a
+check fails. `/oc-ship plan` lists what is still missing (tokens, server, domain).
+<If .onecommand/ship/result.json exists: state its status, URL and failed checks here instead of the manual steps.>
+
+### Vercel (manual)
 ```bash
 npx vercel --prod
 # Add env vars in Vercel dashboard after first deploy
@@ -445,7 +505,7 @@ public/        Static assets
 
 ---
 
-*Built with OneCommand — USC Software UG · Copyright 2026 USC Software UG · Alle Rechte vorbehalten · [usc-software-ug.de](https://usc-software-ug.de)*
+*Built with OneCommand — Urban Holding UG · Copyright 2026 Urban Holding UG · Alle Rechte vorbehalten · [usc-software-ug.de](https://usc-software-ug.de)*
 ```
 
 7. **Display the report** to the user in the terminal.
@@ -484,3 +544,18 @@ der Veröffentlichung durch Ihre echten Daten ersetzt werden (Impressum-Angaben 
 - Never present a demo fact as real anywhere in the report — not in "What Was Built", not in screenshot
   captions, not in the final message. Write "Demo-Adresse", not "Adresse".
 - When `demo_facts` is empty, omit the section.
+
+## Redesign — "Herkunft der Inhalte"
+
+When the spec has `redesign` (built with `/oc-redesign`), add **"Herkunft der Inhalte"**:
+
+- One line on the old site: address, platform, pages read, date.
+- A table of every fact with `show: true`: field, value, source (`site` → the old page's URL, `research` → the
+  source URL and date, `customer` → the note). Facts confirmed by more than one source say so.
+- "Bitte bestätigen": every conflict between sources and every `redesign.gaps` entry (those are the only demo
+  facts), the image rights and the team consent from `to_verify`.
+- The redirects (old URL → new page, 301) and the old site's weaknesses (`redesign.findings`) with what the
+  relaunch does instead (HTTPS, fonts served locally, alt texts, Impressum …).
+- The admin software: which modules handle what came from the old site (services, menu, opening hours) and that
+  every form now creates an inquiry in the CRM.
+- Research sources as a list of URLs. Never reviewer names or review texts.

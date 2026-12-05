@@ -193,3 +193,105 @@ def test_core_escaped_markup_may_be_echoed(tmp_path):
     render.write_text("<?php\ndefined( 'ABSPATH' ) || exit;\n$title = $attributes['title'];\n?>\n<h2><?php echo $title; ?></h2>\n")
     errors, _ = gate.static_problems(root, SPEC["wordpress"])
     assert any("render.php" in e and "escaping" in e for e in errors)
+
+
+# ─── languages (spec.locales on WordPress: gettext) ───────────────────────────
+
+def write_mo(path: Path, entries: dict[str, str]) -> None:
+    """Minimal GNU .mo writer (what msgfmt produces), sorted by msgid."""
+    import struct
+    items = sorted(entries.items())
+    ids = [k.encode() for k, _ in items]
+    strs = [v.encode() for _, v in items]
+    start = 28 + 16 * len(items)
+    offsets, blob = [], b""
+    for b in ids + strs:
+        offsets.append((len(b), start + len(blob)))
+        blob += b + b"\0"
+    data = struct.pack("<IIIIIII", 0x950412DE, 0, len(items), 28, 28 + 8 * len(items), 0, 0)
+    data += b"".join(struct.pack("<II", *o) for o in offsets)
+    path.write_bytes(data + blob)
+
+
+PO_HEAD = 'msgid ""\nmsgstr ""\n"Content-Type: text/plain; charset=UTF-8\\n"\n"Plural-Forms: nplurals=2; plural=(n != 1);\\n"\n\n'
+I18N_SPEC = {**SPEC, "features": ["pages-core", "i18n"],
+             "locales": {"default": "de", "supported": ["de", "en"], "routing": "prefix", "source_language": "en"}}
+
+
+def multilingual_site(root: Path) -> Path:
+    make_site(root, I18N_SPEC)
+    theme = root / "wordpress" / "themes" / "kaffeehaus"
+    (theme / "parts" / "footer.html").write_text('<!-- wp:pattern {"slug":"kaffeehaus/footer"} /-->')
+    (theme / "patterns" / "hero.php").write_text(
+        "<?php\n/**\n * Title: Hero\n * Slug: kaffeehaus/hero\n */\n?>\n"
+        "<!-- wp:heading --><h2><?php echo esc_html__( 'Freshly roasted', 'kaffeehaus' ); ?></h2><!-- /wp:heading -->\n"
+        "<p><?php printf( esc_html( _n( '%d bean left', '%d beans left', $n, 'kaffeehaus' ) ), (int) $n ); ?></p>\n"
+        "<a href=\"/\" title='<?php esc_attr_e( 'Back to the start page', 'kaffeehaus' ); ?>'><?php echo esc_html_x( 'Home', 'menu', 'kaffeehaus' ); ?></a>\n")
+    lang = theme / "languages"
+    lang.mkdir()
+    (lang / "de_DE.po").write_text(PO_HEAD + 'msgid "Freshly roasted"\nmsgstr "Frisch geröstet"\n\n'
+                                   'msgid "%d bean left"\nmsgid_plural "%d beans left"\nmsgstr[0] "%d Bohne übrig"\nmsgstr[1] "%d Bohnen übrig"\n\n'
+                                   'msgid "Back to the start page"\nmsgstr "Zurück zur Startseite"\n\n'
+                                   'msgctxt "menu"\nmsgid "Home"\nmsgstr "Start"\n')
+    write_mo(lang / "de_DE.mo", {"Freshly roasted": "Frisch geröstet", "%d bean left\0%d beans left": "%d Bohne übrig\0%d Bohnen übrig",
+                                 "Back to the start page": "Zurück zur Startseite", "menu\x04Home": "Start"})
+    return root
+
+
+def test_wordpress_gettext_catalogs_pass_when_complete_and_compiled(tmp_path):
+    root = multilingual_site(tmp_path)
+    r = py("i18n-check.py", "static", "--project-dir", str(root))
+    assert r.returncode == 0, r.stdout
+    assert "theme kaffeehaus: 4 strings" in r.stdout
+
+
+def test_wordpress_gettext_problems_are_found(tmp_path):
+    root = multilingual_site(tmp_path)
+    theme = root / "wordpress" / "themes" / "kaffeehaus"
+    po = theme / "languages" / "de_DE.po"
+    po.write_text(PO_HEAD + 'msgid "Freshly roasted"\nmsgstr "Freshly roasted"\n\n'
+                  'msgid "%d bean left"\nmsgid_plural "%d beans left"\nmsgstr[0] "Eine Bohne übrig"\nmsgstr[1] "%s Bohnen übrig"\n\n'
+                  '#, fuzzy\nmsgid "Back to the start page"\nmsgstr "Zurück zur Startseite"\n')
+    (theme / "templates" / "index.html").write_text('<!-- wp:paragraph --><p>Willkommen im Kaffeehaus</p><!-- /wp:paragraph -->')
+    (theme / "patterns" / "cta.php").write_text("<?php /** Title: CTA */ ?>\n<button><?php esc_html_e( 'Order', 'kaffee' ); ?></button>\n"
+                                                "<input placeholder='Ihre E-Mail' />\n<p>Jetzt bestellen <?php echo $x; ?></p>\n")
+    r = py("i18n-check.py", "static", "--project-dir", str(root))
+    assert r.returncode == 1
+    for needle in ('"Freshly roasted" is not translated',
+                   '"%d bean left" placeholders',
+                   '"Back to the start page" is marked fuzzy',
+                   'missing translation "Home" (context menu)',
+                   "templates/index.html:1 hard-coded text \"Willkommen im Kaffeehaus\" — move it into a pattern",
+                   "patterns/cta.php:2 esc_html_e() uses text domain 'kaffee'",
+                   'patterns/cta.php:3 hard-coded text "placeholder="Ihre E-Mail""',
+                   'patterns/cta.php:4 hard-coded text "Jetzt bestellen"',
+                   "de_DE.mo is out of date"):
+        assert needle in r.stdout, (needle, r.stdout)
+
+
+def test_wordpress_catalog_must_exist_and_be_compiled(tmp_path):
+    root = multilingual_site(tmp_path)
+    lang = root / "wordpress" / "themes" / "kaffeehaus" / "languages"
+    (lang / "de_DE.mo").unlink()
+    r = py("i18n-check.py", "static", "--project-dir", str(root))
+    assert r.returncode == 1 and "de_DE.po is not compiled" in r.stdout and "msgfmt -o de_DE.mo de_DE.po" in r.stdout
+    (lang / "de_DE.po").unlink()
+    r = py("i18n-check.py", "static", "--project-dir", str(root))
+    assert r.returncode == 1 and "theme kaffeehaus: no catalog for 'de' — expected wordpress/themes/kaffeehaus/languages/de_DE.po" in r.stdout
+
+
+@needs_php
+def test_wordpress_gate_runs_the_language_step(tmp_path):
+    root = multilingual_site(tmp_path)
+    r = py("wp-gate.py", "gate", "--project-dir", str(root), "--stage", "static")
+    assert r.returncode == 0, r.stdout
+    result = json.loads((root / ".onecommand" / "gate" / "result.json").read_text())
+    assert next(s for s in result["steps"] if s["step"] == "i18n")["status"] == "pass"
+    (root / "wordpress" / "themes" / "kaffeehaus" / "languages" / "de_DE.po").unlink()
+    r = py("wp-gate.py", "gate", "--project-dir", str(root), "--stage", "static")
+    result = json.loads((root / ".onecommand" / "gate" / "result.json").read_text())
+    assert r.returncode == 1 and result["failed_steps"] == ["i18n"]
+    spec = {**SPEC, "features": ["i18n"]}                     # feature without locales fails too
+    write_json(root / ".onecommand-spec.json", spec)
+    r = py("wp-gate.py", "gate", "--project-dir", str(root), "--stage", "static")
+    assert r.returncode == 1 and "without spec.locales" in (root / ".onecommand/gate/errors.txt").read_text()

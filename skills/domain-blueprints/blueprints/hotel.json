@@ -1,0 +1,156 @@
+{
+  "id": "hotel",
+  "name": "Hotel, Pension & Ferienwohnung",
+  "kind": "industry",
+  "version": 1,
+  "ui_language": "de",
+  "aliases": ["hotel", "hotels", "hotelsoftware", "hotel-software", "hotelverwaltung", "boutiquehotel", "pension", "gästehaus", "gasthof", "ferienwohnung", "ferienwohnungen", "fewo", "ferienhaus", "ferienhäuser", "ferienapartment", "ferienapartments", "unterkunft", "beherbergung", "beherbergungsbetrieb", "zimmerbuchung", "zimmerverwaltung", "belegungsplan", "buchungsstrecke für zimmer", "channel manager", "channel-manager", "hotel management", "vacation rental", "bed and breakfast"],
+  "summary": "Zimmer und Einheiten mit Kategorien, Saisonpreisen und Mindestaufenthalt, Direktbuchung mit Anzahlung, Belegungsplan, digitaler Meldeschein für ausländische Gäste, Kurtaxe bzw. Beherbergungsteuer, Rechnung mit getrennten Steuersätzen, Housekeeping, Channel-Manager-Anbindung und Auswertungen (Auslastung, ADR, RevPAR).",
+  "design": {"personality": ["gastlich", "ruhig", "verlässlich"], "typefaces": {"display": "Cormorant Garamond", "text": "Source Sans 3"}, "palette": "tiefes Petrol als Marke auf hellem Leinen; Belegungsplan mit einer gedämpften Farbe je Buchungsquelle, Anreise und Abreise als halbe Zellen", "density": "compact", "signature_ideas": ["Belegungsplan als Zeitstrahl: Zimmer als Zeilen, Tage als Spalten, Buchungen als Balken von Mittag zu Mittag mit Quelle und Gastname", "Anreiseliste des Tages mit Meldeschein-Status und offener Zahlung in einer Zeile", "Housekeeping-Ansicht für das Handy: Zimmer als Kacheln in den Farben schmutzig, in Arbeit, sauber, geprüft"], "references": ["Mews", "Cloudbeds", "Smoobu"], "avoid": ["Stockfotos fremder Hotelzimmer", "Belegungsplan mit 31 winzigen Spalten ohne Zoom", "Preise ohne Kurtaxe und Pflichtgebühren", "Druckelemente wie 'Nur noch 1 Zimmer!' ohne echte Daten"]},
+  "roles": [
+    {"id": "admin", "name": "Inhaber / Direktion", "can": "alles inkl. Zimmer, Preise, Steuern, Kanäle, Mitarbeiter und Auswertungen"},
+    {"id": "front-desk", "name": "Rezeption", "can": "Buchungen anlegen und ändern, Check-in mit Meldeschein, Check-out, Rechnungen"},
+    {"id": "housekeeping", "name": "Housekeeping", "can": "Zimmerstatus setzen, Schäden und Fundsachen melden — keine Gästedaten außer Name und Abreise", "tier": "pro"},
+    {"id": "owner", "name": "Eigentümer (Ferienwohnung)", "can": "Belegung und Abrechnung der eigenen Einheiten sehen, Eigennutzung sperren", "tier": "enterprise"}
+  ],
+  "entities": [
+    {"name": "User", "fields": ["name", "email", "role", "active"], "tier": "mvp"},
+    {"name": "Property", "fields": ["name", "address", "checkInFrom", "checkOutUntil", "cityTaxRule", "taxNumber"], "tier": "mvp"},
+    {"name": "RoomType", "fields": ["name", "description", "maxGuests", "beds", "sizeSqm", "amenities", "photos"], "tier": "mvp"},
+    {"name": "Room", "fields": ["roomTypeId", "number", "floor", "status(clean|dirty|in_progress|inspected|out_of_order)"], "tier": "mvp"},
+    {"name": "RatePlan", "fields": ["roomTypeId", "name", "breakfastIncluded", "breakfastPrice", "cancellationPolicy", "depositPercent"], "tier": "mvp"},
+    {"name": "Rate", "fields": ["ratePlanId", "date", "price", "minStay", "closedToArrival"], "tier": "mvp"},
+    {"name": "Guest", "fields": ["name", "email", "phone", "address", "nationality", "birthDate", "notes", "marketingOptInAt"], "tier": "mvp"},
+    {"name": "Booking", "fields": ["reference", "guestId", "roomTypeId", "roomId", "arrival", "departure", "adults", "children", "ratePlanId", "total", "source(direct|phone|channel)", "channelReference", "status(confirmed|checked_in|checked_out|cancelled|no_show)", "cancelToken"], "tier": "mvp"},
+    {"name": "RegistrationForm", "fields": ["bookingId", "required", "data", "method(signature|card_sca|eid)", "confirmedAt"], "tier": "mvp"},
+    {"name": "Payment", "fields": ["bookingId", "amount", "type(deposit|balance|refund)", "provider", "providerRef", "at"], "tier": "mvp"},
+    {"name": "Invoice", "fields": ["number", "bookingId", "lines", "net7", "net19", "vat", "cityTax", "issuedAt", "pdf"], "tier": "mvp"},
+    {"name": "HousekeepingTask", "fields": ["roomId", "date", "type(departure|stayover)", "assignedTo", "status", "note"], "tier": "pro"},
+    {"name": "ChannelMapping", "fields": ["channel", "roomTypeId", "ratePlanId", "externalId", "lastSyncAt"], "tier": "pro"},
+    {"name": "Message", "fields": ["bookingId", "template(confirmation|pre_arrival|post_stay)", "sentAt"], "tier": "pro"},
+    {"name": "Owner", "fields": ["name", "email", "iban", "commissionPercent", "units"], "tier": "enterprise"},
+    {"name": "OwnerStatement", "fields": ["ownerId", "month", "revenue", "commission", "payout", "pdf"], "tier": "enterprise"}
+  ],
+  "modules": [
+    {"id": "auth", "name": "Anmeldung & Rollen", "tier": "mvp",
+     "features": ["Login für Direktion und Rezeption", "Housekeeping sieht nur Zimmerstatus und Abreisen", "Gäste buchen ohne Konto"],
+     "criteria": [
+       {"title": "Unauthenticated access to /calendar redirects to /login", "verification": "e2e", "start": "/calendar", "requires_auth": false, "steps": ["Open /calendar without a session"], "expected": ["URL is /login"]},
+       {"title": "Front desk cannot change room rates", "verification": "api", "steps": ["Log in as Rezeption", "PATCH the rate of 'Doppelzimmer Komfort' for tomorrow to 49,00 €"], "expected": ["HTTP 403", "/admin/rates still shows 129,00 € for tomorrow"]}
+     ]},
+    {"id": "rooms-rates", "name": "Zimmer, Preise & Verfügbarkeit", "tier": "mvp",
+     "features": ["Zimmerkategorien mit Belegung, Betten, Ausstattung und Fotos", "Preise je Tag und Ratenplan (mit/ohne Frühstück, flexibel/nicht stornierbar)", "Mindestaufenthalt und Anreisesperre je Tag", "Saisonpreise in einem Schritt für einen Zeitraum setzen"],
+     "criteria": [
+       {"title": "A minimum stay hides shorter stays from the booking engine", "verification": "e2e", "start": "/admin/rates", "requires_auth": true, "steps": ["Set minimum stay 3 nights for 'Doppelzimmer Komfort' on the next Friday", "Open /book and search Friday to Saturday for 2 adults", "Search Friday to Monday for 2 adults"], "expected": ["The 1-night search does not offer 'Doppelzimmer Komfort' and names 'Mindestaufenthalt 3 Nächte'", "The 3-night search offers 'Doppelzimmer Komfort' with the sum of the three nightly rates"]}
+     ]},
+    {"id": "booking-engine", "name": "Direktbuchung", "tier": "mvp",
+     "features": ["Suche nach Zeitraum und Personen, Ergebnis mit Gesamtpreis inkl. Kurtaxe und Pflichtgebühren", "Ratenplan wählen, Gastdaten, Anzahlung per Stripe", "Bestätigung mit Buchungsnummer, Stornobedingungen und Storno-Link", "Keine Überbuchung bei gleichzeitigen Buchungen"],
+     "criteria": [
+       {"title": "Guest books directly, pays the deposit and receives a confirmation", "verification": "e2e", "start": "/book", "requires_auth": false, "steps": ["Search next Monday to Wednesday for 2 adults", "Choose 'Doppelzimmer Komfort – flexibel' (129,00 € per night, 30 % deposit)", "Enter guest 'Eva Lang', pay the deposit with the Stripe test card"], "expected": ["The total shows '258,00 €' plus the city tax as a separate line before payment", "Page shows a booking reference", "Outbox contains a mail with arrival, departure, cancellation policy and a cancel link", "/calendar shows 'Lang' on a 'Doppelzimmer Komfort' for those nights"]},
+       {"title": "The last free room cannot be booked twice", "verification": "api", "steps": ["Only one 'Einzelzimmer' is free next Monday", "Send two booking requests for that night in parallel"], "expected": ["One returns 201, the other 409", "The 'Einzelzimmer' is no longer offered for that night"]}
+     ]},
+    {"id": "calendar", "name": "Belegungsplan", "tier": "mvp",
+     "features": ["Zimmer als Zeilen, Tage als Spalten, Buchungen als Balken mit Quelle", "Buchung per Ziehen auf ein anderes Zimmer der Kategorie umziehen", "Telefonische Buchung direkt im Plan anlegen", "Zimmer außer Betrieb sperren"],
+     "criteria": [
+       {"title": "Moving a booking to another room keeps its nights and frees the old room", "verification": "e2e", "start": "/calendar", "requires_auth": true, "steps": ["'Lang' is on room 12 next Monday to Wednesday", "Drag the booking to room 14 and reload"], "expected": ["Room 14 shows 'Lang' Monday to Wednesday after reload", "Room 12 is free for those nights"]}
+     ]},
+    {"id": "check-in", "name": "Check-in & Meldeschein", "tier": "mvp",
+     "features": ["Anreiseliste mit Meldeschein-Status und offenem Betrag", "Besonderer Meldeschein nur für ausländische Gäste, am Anreisetag handschriftlich oder elektronisch bestätigt (Karte mit starker Kundenauthentifizierung oder eID)", "Online-Check-in vor Anreise", "Meldescheine werden ein Jahr aufbewahrt und danach gelöscht"],
+     "criteria": [
+       {"title": "A foreign guest cannot be checked in without a confirmed registration form", "verification": "e2e", "start": "/arrivals", "requires_auth": true, "steps": ["'Marco Rossi' (nationality IT) arrives today", "Click 'Einchecken' without a confirmed registration form", "Fill the form and confirm it with signature on the tablet, click 'Einchecken' again"], "expected": ["First attempt shows 'Meldeschein erforderlich'", "After confirmation the booking shows status 'Eingecheckt'"]},
+       {"title": "A German guest needs no registration form", "verification": "e2e", "start": "/arrivals", "requires_auth": true, "steps": ["'Eva Lang' (nationality DE) arrives today", "Click 'Einchecken'"], "expected": ["The booking shows status 'Eingecheckt' without a registration step"]}
+     ]},
+    {"id": "billing", "name": "Rechnung, Kurtaxe & Zahlung", "tier": "mvp",
+     "features": ["Rechnung nach § 14 UStG mit Übernachtung zu 7 % und Frühstück sowie Nebenleistungen zu 19 % getrennt", "Kurtaxe bzw. Beherbergungsteuer nach Satzung der Gemeinde als eigene Position, Befreiungen (z. B. beruflich, Kinder) mit Nachweis", "Restzahlung per Karte oder Überweisung, Barzahlung nur über eine angeschlossene zertifizierte Kasse", "Fortlaufende Rechnungsnummern ohne Lücken"],
+     "criteria": [
+       {"title": "The invoice separates 7 % lodging from 19 % breakfast and shows the city tax", "verification": "e2e", "start": "/bookings/[id]", "requires_auth": true, "steps": ["Booking 'Lang': 2 nights 'Doppelzimmer Komfort – mit Frühstück' at 149,00 € including breakfast 2 × 15,00 € per night", "Click 'Auschecken und Rechnung erstellen'"], "expected": ["The invoice lists lodging 238,00 € at 7 % and breakfast 60,00 € at 19 %", "The city tax is a separate line outside the VAT base", "The invoice number follows the previous one without a gap"]}
+     ]},
+    {"id": "housekeeping", "name": "Housekeeping", "tier": "pro",
+     "features": ["Tagesliste Abreise- und Bleibezimmer, Zuteilung an Mitarbeiter", "Status per Handy: schmutzig, in Arbeit, sauber, geprüft", "Schäden und Fundsachen mit Foto melden", "Rezeption sieht live, welche Zimmer bezugsfertig sind"],
+     "criteria": [
+       {"title": "A cleaned room appears as ready at the front desk", "verification": "e2e", "start": "/housekeeping", "requires_auth": true, "steps": ["Room 14 is 'schmutzig' after a departure", "As Housekeeping set room 14 to 'sauber', then as Direktion to 'geprüft'", "Open /arrivals as Rezeption"], "expected": ["/arrivals shows room 14 as 'bezugsfertig'"]}
+     ]},
+    {"id": "channel-manager", "name": "Kanäle (Booking.com, Airbnb …)", "tier": "pro",
+     "features": ["Verfügbarkeiten und Preise über einen Channel Manager mit API ausspielen", "Kanalbuchungen kommen in den Belegungsplan mit Quelle und Kanal-Referenz", "Stornierung im Kanal gibt das Zimmer sofort frei"],
+     "criteria": [
+       {"title": "A channel booking blocks the room for the direct booking engine", "verification": "api", "steps": ["POST a booking webhook from the channel sandbox for the last free 'Einzelzimmer' next Monday", "Search /api/availability for next Monday"], "expected": ["The booking appears in /calendar with source 'Booking.com' and the channel reference", "The availability response offers no 'Einzelzimmer' for next Monday"]}
+     ]},
+    {"id": "guest-messages", "name": "Gästekommunikation", "tier": "pro",
+     "features": ["Vorlagen für Bestätigung, Anreiseinfo (Code, Anfahrt) und Dank nach Abreise", "Automatischer Versand zu einstellbaren Zeitpunkten", "Bewertungsbitte nur ohne Anreiz und ohne Filter"],
+     "criteria": [
+       {"title": "Arrival information is sent two days before arrival", "verification": "api", "steps": ["Booking 'Lang' arrives in 2 days; template 'Anreiseinfo' is set to 2 days before", "Run the message job"], "expected": ["Outbox contains the arrival mail to Eva Lang with address and check-in time", "Running the job again sends no second mail"]}
+     ]},
+    {"id": "reports", "name": "Auswertungen", "tier": "pro",
+     "features": ["Auslastung, durchschnittlicher Zimmerpreis (ADR), RevPAR", "Umsatz je Kanal und Ratenplan", "Meldung der Kurtaxe bzw. Beherbergungsteuer je Monat als Liste für die Gemeinde"],
+     "criteria": [
+       {"title": "Dashboard and reports show the same 'Auslastung (dieser Monat)'", "verification": "e2e", "start": "/reports", "requires_auth": true, "steps": ["Seed 10 rooms and 30 days: 210 room nights sold this month", "Open /dashboard and /reports"], "expected": ["Both pages show 'Auslastung (dieser Monat)' with '70 %'"]}
+     ]},
+    {"id": "owner-portal", "name": "Eigentümerportal (Ferienwohnungen)", "tier": "enterprise",
+     "features": ["Eigentümer sehen Belegung und Umsatz ihrer Einheiten", "Eigennutzung sperren", "Monatsabrechnung mit Provision und Auszahlung als PDF"],
+     "criteria": [
+       {"title": "An owner sees only their own units and their monthly statement", "verification": "e2e", "start": "/owner", "requires_auth": true, "steps": ["Log in as Eigentümer of 'Fewo Seeblick'", "Open /owner"], "expected": ["Only 'Fewo Seeblick' is listed", "Last month's statement shows revenue, commission and payout"]}
+     ]},
+    {"id": "multi-property", "name": "Mehrere Häuser", "tier": "enterprise",
+     "features": ["Häuser mit eigenen Zimmern, Steuern, Kurtaxe-Regel und Team", "Gemeinsame Gästekartei", "Auswertungen je Haus und gesamt"],
+     "criteria": [
+       {"title": "City tax follows the rule of the property's town", "verification": "e2e", "start": "/bookings/[id]", "requires_auth": true, "steps": ["House 'Strand' charges 3,00 € per adult and night, house 'Stadt' 5 % of the lodging price", "Check out a 2-night booking for 2 adults at 100,00 € per night in each house"], "expected": ["'Strand' invoice shows city tax 12,00 €", "'Stadt' invoice shows city tax 10,00 €"]}
+     ]}
+  ],
+  "metrics": [
+    {"id": "arrivals_today", "tier": "mvp", "label": "Anreisen (heute)", "unit": "Anzahl", "definition": "Buchungen mit Anreise heute ohne stornierte", "period": "Heute", "shown_on": ["/dashboard", "/arrivals"]},
+    {"id": "occupancy", "tier": "pro", "label": "Auslastung (dieser Monat)", "unit": "%", "definition": "verkaufte Zimmernächte / (Zimmer ohne außer Betrieb × Tage) im laufenden Kalendermonat", "period": "Dieser Monat", "shown_on": ["/dashboard", "/reports"]},
+    {"id": "adr", "tier": "pro", "label": "Durchschnittlicher Zimmerpreis (dieser Monat)", "unit": "EUR", "definition": "Logisumsatz netto ohne Frühstück und Kurtaxe / verkaufte Zimmernächte im laufenden Kalendermonat", "period": "Dieser Monat", "shown_on": ["/reports"]},
+    {"id": "revpar", "tier": "pro", "label": "RevPAR (dieser Monat)", "unit": "EUR", "definition": "Logisumsatz netto / verfügbare Zimmernächte im laufenden Kalendermonat", "period": "Dieser Monat", "shown_on": ["/reports"]}
+  ],
+  "compliance": [
+    {"rule": "Besonderer Meldeschein nur für ausländische Gäste, am Anreisetag unterschrieben oder elektronisch bestätigt (Karte mit starker Kundenauthentifizierung, eID)", "source": "§ 29 Abs. 2 und 5 BMG", "tier": "mvp"},
+    {"rule": "Meldescheine ein Jahr aufbewahren, gegen Einsicht Unbefugter schützen und danach innerhalb von 3 Monaten vernichten", "source": "§ 30 Abs. 4 BMG", "tier": "mvp", "scope": "software"},
+    {"rule": "Übernachtung 7 %, Frühstück und andere Leistungen 19 % — auf der Rechnung getrennt", "source": "§ 12 Abs. 2 Nr. 11 UStG", "tier": "mvp", "scope": "software"},
+    {"rule": "Rechnungen mit Pflichtangaben und fortlaufender Nummer", "source": "§ 14 Abs. 4 UStG", "tier": "mvp", "scope": "software"},
+    {"rule": "Gesamtpreis inkl. aller Pflichtgebühren vor der Buchung anzeigen; Kurtaxe darf gesondert ausgewiesen werden, muss aber vor Abschluss genannt sein", "source": "§ 3 PAngV", "tier": "mvp"},
+    {"rule": "Kurtaxe bzw. Beherbergungsteuer nach der Satzung der Gemeinde erheben, Befreiungen nachweisen und melden", "source": "Kommunalabgabengesetz des Landes und Satzung der Gemeinde", "tier": "mvp"},
+    {"rule": "Kein Widerrufsrecht bei Beherbergung zu einem bestimmten Termin — die Stornobedingungen müssen vor der Buchung klar genannt sein", "source": "§ 312g Abs. 2 Nr. 9 BGB", "tier": "mvp"},
+    {"rule": "Barzahlungen nur über eine Kasse mit zertifizierter TSE", "source": "§ 146a AO; KassenSichV", "tier": "mvp", "scope": "software"},
+    {"rule": "Gästedaten nur für Buchung und Meldepflicht verwenden, Werbung nur mit Einwilligung", "source": "Art. 6 DSGVO; § 7 UWG", "tier": "mvp"},
+    {"rule": "Ferienwohnungen brauchen je nach Gemeinde eine Registriernummer bzw. Genehmigung (Zweckentfremdungssatzung); sie wird in Anzeigen genannt", "source": "VO (EU) 2024/1028; Zweckentfremdungsgesetze der Länder", "tier": "pro"}
+  ],
+  "integrations": {
+    "connectable": ["Channel Manager mit API (z. B. SiteMinder, Channex) für Booking.com, Airbnb, Expedia", "Stripe für Anzahlungen, Vorautorisierung und Restzahlung", "Elektronischer Meldeschein über Karte mit starker Kundenauthentifizierung oder eID-Dienstleister", "Türschloss- und Schlüsselsafe-Systeme mit API für Zugangscodes", "E-Mail (SMTP) und SMS"],
+    "export_only": ["DATEV — Rechnungsausgangsbuch als Buchungsstapel", "Kurtaxe-Meldung als CSV/PDF für die Gemeinde", "Statistikmeldung an das Statistische Landesamt als Datei"],
+    "not_possible": ["Direkte Anbindung an Booking.com oder Airbnb ohne zertifizierten Channel Manager — Partnerprogramme setzen Zertifizierung voraus", "Elektronische Übermittlung der Meldescheine an die Meldebehörde — es gibt keine bundesweite Schnittstelle; sie werden nur auf Anforderung vorgelegt"]
+  },
+  "non_functional": [
+    {"tier": "mvp", "text": "Verfügbarkeit wird serverseitig mit Sperre vergeben — keine Überbuchung bei gleichzeitigen Direkt- und Kanalbuchungen"},
+    {"tier": "mvp", "text": "Buchungsstrecke auf dem Handy ohne Konto, Gesamtpreis inkl. Kurtaxe vor der Zahlung"},
+    {"tier": "mvp", "text": "Meldescheine und Ausweisdaten sind nur für Rezeption und Direktion sichtbar und werden nach Ablauf der Frist automatisch gelöscht"},
+    {"tier": "pro", "text": "Kanal-Synchronisation innerhalb von 60 Sekunden, fehlgeschlagene Synchronisation wird im Dashboard gemeldet"},
+    {"tier": "pro", "text": "Housekeeping-Ansicht ist auf dem Handy mit einer Hand bedienbar und arbeitet bei schwachem WLAN weiter"}
+  ],
+  "production_dependencies": {"mvp": ["email", "stripe"], "pro": ["email", "stripe"], "enterprise": ["email", "stripe", "sms"]},
+  "pages": {"mvp": ["/login", "/dashboard", "/book", "/book/confirmed", "/cancel/[token]", "/calendar", "/arrivals", "/bookings", "/bookings/[id]", "/checkin/[token]", "/admin/rooms", "/admin/rates", "/settings/property", "/settings/users"], "pro": ["/housekeeping", "/admin/channels", "/admin/messages", "/reports"], "enterprise": ["/owner", "/admin/owners", "/admin/properties"]},
+  "website": {
+    "summary": "Hauswebseite: Zimmer und Ferienwohnungen mit echten Fotos, Direktbuchung mit bestem Preis, Lage und Umgebung, Anreise, Hausregeln und Arrangements.",
+    "design": {"palette": "tiefes Petrol oder die Hausfarbe auf hellem Leinen; großzügige eigene Fotos von Zimmern und Umgebung", "signature_ideas": ["Buchungsleiste (Anreise, Abreise, Personen) im Hero, die direkt Preise zeigt", "Zimmerseiten mit Grundriss, Größe und Bettmaßen statt nur Stimmungsbildern", "'Direkt buchen lohnt sich' mit konkretem Vorteil (z. B. Frühstück inklusive) statt Rabatt-Bannern"], "references": ["25hours Hotels", "Fontenay Hamburg", "Airbnb (Klarheit der Unterkunftsseite)"], "avoid": ["Stockfotos fremder Zimmer", "Preis ohne Kurtaxe", "Buchungswidget, das Tracking ohne Einwilligung lädt"]},
+    "page_map": {"/leistungen": "/zimmer", "/kontakt": "/anfrage", "/referenzen": "/arrangements", "/referenzen/[slug]": "/arrangements/[slug]", "/blog": "/umgebung", "/blog/[slug]": "/umgebung/[slug]"},
+    "exclude": {"case-studies": "Ein Haus zeigt Arrangements und Umgebung statt Kunden-Referenzen mit Kennzahlen — Modul 'arrangements'"},
+    "pages": {"mvp": ["/zimmer", "/zimmer/[slug]", "/anfrage", "/anreise"], "pro": ["/arrangements", "/arrangements/[slug]"], "enterprise": ["/buchen"]},
+    "entities": [
+      {"name": "Accommodation", "fields": ["slug", "name", "maxGuests", "sizeSqm", "beds", "amenities", "priceFrom", "photos", "floorPlan"], "tier": "mvp"},
+      {"name": "StayRequest", "fields": ["accommodation", "arrival", "departure", "adults", "children", "name", "email", "message", "consent", "createdAt"], "tier": "mvp"},
+      {"name": "Package", "fields": ["slug", "title", "nights", "includes", "priceFrom", "validFrom", "validTo"], "tier": "pro"}
+    ],
+    "modules": [
+      {"id": "zimmer", "name": "Zimmer & Ferienwohnungen", "tier": "mvp", "features": ["Je Zimmer oder Einheit eine Seite mit Fotos, Größe, Betten, Ausstattung und Preis ab", "Hinweis auf Kurtaxe neben jedem Preis", "Strukturierte Daten (schema.org Hotel bzw. LodgingBusiness)"],
+       "criteria": [{"title": "Every room page shows size, beds, max guests and a price from with the city tax note", "verification": "e2e", "start": "/zimmer", "requires_auth": false, "steps": ["Open /zimmer", "Open the first room page"], "expected": ["The page shows size in m², bed sizes, maximum guests and 'ab' with a price per night", "A note next to the price names the city tax", "The page has JSON-LD of type HotelRoom or Accommodation"]}]},
+      {"id": "anfrage", "name": "Anfrage", "tier": "mvp", "features": ["Anfrage mit Zeitraum, Personen und Zimmerwunsch", "Abreise muss nach Anreise liegen, vergangene Tage gesperrt", "Bestätigung an Gast und Haus"],
+       "criteria": [{"title": "A valid stay request mails house and guest", "verification": "e2e", "start": "/anfrage", "requires_auth": false, "steps": ["Choose arrival next Monday, departure next Wednesday, 2 adults, room 'Doppelzimmer'", "Fill name 'Lena Berg' and e-mail 'lena@example.com'", "Accept the privacy notice and click 'Anfrage senden'"], "expected": ["Text 'Danke, Lena' is visible", "Outbox contains a mail to the house with both dates and '2 Erwachsene'", "Outbox contains a confirmation to lena@example.com"]}, {"title": "Departure before arrival is refused", "verification": "e2e", "start": "/anfrage", "requires_auth": false, "steps": ["Choose arrival next Wednesday and departure next Monday", "Click 'Anfrage senden'"], "expected": ["A message 'Abreise muss nach der Anreise liegen' is visible", "No mail is sent"]}]},
+      {"id": "anreise", "name": "Lage & Anreise", "tier": "mvp", "features": ["Adresse, Anreise mit Bahn und Auto, Parken, Check-in-Zeiten", "Karte nur per Zwei-Klick-Lösung", "Hausregeln (Haustiere, Rauchen, Ruhezeiten)"],
+       "criteria": [{"title": "The map loads only after consent", "verification": "e2e", "start": "/anreise", "requires_auth": false, "steps": ["Open /anreise without consent", "Click 'Karte laden'"], "expected": ["Before the click no request goes to a map provider", "After the click the map is visible"]}]},
+      {"id": "arrangements", "name": "Arrangements", "tier": "pro", "features": ["Pauschalen mit Nächten, Leistungen und Preis ab", "Gültigkeitszeitraum, abgelaufene verschwinden automatisch"],
+       "criteria": [{"title": "An expired package is not listed", "verification": "e2e", "start": "/arrangements", "requires_auth": false, "steps": ["Package 'Winterzauber' is valid until yesterday", "Open /arrangements"], "expected": ["'Winterzauber' is not listed"]}]},
+      {"id": "buchen", "name": "Direktbuchung", "tier": "enterprise", "features": ["Buchungsstrecke der Hotelsoftware mit Live-Verfügbarkeit (nach Einwilligung geladen) oder eigene Strecke über deren API", "Gesamtpreis inkl. Kurtaxe vor der Zahlung"],
+       "criteria": [{"title": "The direct booking shows the total including city tax before payment", "verification": "e2e", "start": "/buchen", "requires_auth": false, "steps": ["Search next Monday to Wednesday for 2 adults", "Choose the first room"], "expected": ["The summary shows the nightly rates, the city tax and the total before the payment step"]}]}
+    ],
+    "integrations": {"connectable": ["Buchungsmaschine der Hotelsoftware bzw. des Channel Managers (nach Einwilligung geladen)", "E-Mail (SMTP)"], "export_only": ["Google Hotel Center — Preise nur über einen zertifizierten Anbieter"], "not_possible": ["Live-Verfügbarkeit ohne Hotelsoftware mit API — dann Anfrage, bestätigt wird persönlich"]}
+  }
+}

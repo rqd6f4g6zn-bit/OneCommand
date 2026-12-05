@@ -31,6 +31,7 @@ import json
 import os
 import sys
 import tempfile
+import textwrap
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -47,6 +48,12 @@ PHASES = {
     7: "Self-improvement + brain reflection",
     8: "Delivery report",
 }
+GATE_PHASES = (4, 6)  # their status is the gate's verdict
+GATE_STAGES = ("static", "e2e", "tour")
+WHOLE_GATE = ("all", "ml")  # result.json stages that cover a whole gate run
+NEVER_RAN = "the quality gate never ran (no .onecommand/gate/result.json)"
+COMPANY = "Urban Holding UG"
+COMPANY_URL = "usc-software-ug.de"
 SKIP_DIRS = {".git", "node_modules", ".next", "dist", "build", "__pycache__", ".dart_tool",
              ".gradle", "Pods", "test-results", "playwright-report", ".onecommand", ".turbo", "coverage"}
 
@@ -151,24 +158,69 @@ def resume_brief(wm: dict[str, Any], project: Path) -> str:
     if nxt <= 8:
         lines += ["", f"## Remaining Phases (continue from Phase {nxt})"]
         lines += [f"- ⏳ **Phase {p}:** {PHASES[p]}" for p in range(nxt, 9)]
+    progress = wm.get("phase_in_progress") or {}
+    if nxt <= 8 and progress.get("n") == nxt:
+        touched = touched_since(project, progress.get("started_at", ""))
+        if touched:
+            lines += ["", f"## Phase {nxt} was interrupted — these files were written after it began",
+                      "They may be half-finished. Open each one before relying on it: complete it or rewrite it.",
+                      "A file that exists is not a file that is done."]
+            lines += [f"- `{f}`" for f in touched]
     lines += [
         "",
         "## Rules for the resumed run",
-        "- Do not repeat completed phases or regenerate files that exist (see file_manifest.json).",
+        "- Do not repeat completed phases. Files from completed phases stay as they are (see file_manifest.json).",
+        "- Files of the interrupted phase (listed above, if any) are checked and finished, never skipped unseen.",
         "- Read `.onecommand-spec.json` and `.onecommand/skill-plan.md` in PROJECT_DIR before continuing.",
         "- Dispatch phase agents in the foreground (`run_in_background: false`) and checkpoint after each phase.",
     ]
     return "\n".join(lines) + "\n"
 
 
+def state_dir(project: Path) -> Path:
+    """Per-project copy of the build state. ~/.onecommand/brain only holds the build that ran last,
+    so a second build used to wipe the resume point of the first."""
+    return project / ".onecommand" / "build-state"
+
+
+def load_project_wm(project: Path) -> dict[str, Any] | None:
+    try:
+        data = json.loads((state_dir(project) / "working_memory.json").read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def touched_since(project: Path, since_iso: str, limit: int = 40) -> list[str]:
+    """Files written since a phase began — after a crash they may be half-finished."""
+    try:
+        since = datetime.fromisoformat(since_iso).timestamp()
+    except (TypeError, ValueError):
+        return []
+    out = []
+    for rel in manifest(project):
+        try:
+            if (project / rel).stat().st_mtime >= since:
+                out.append(rel)
+        except OSError:
+            continue
+    return out[:limit]
+
+
 def persist(wm: dict[str, Any], project: Path, label: str) -> None:
     files = manifest(project)
     wm["files_created"] = files[:2000]
     wm["updated_at"] = datetime.now().isoformat(timespec="seconds")
+    brief = resume_brief(wm, project)
     write_json(WM_PATH, wm)
     write_json(BRAIN / "file_manifest.json", {"files": files, "count": len(files), "project_dir": str(project)})
-    (BRAIN / "resume_brief.md").write_text(resume_brief(wm, project), encoding="utf-8")
+    (BRAIN / "resume_brief.md").write_text(brief, encoding="utf-8")
     write_json(BRAIN / "checkpoints" / f"{wm['build_id']}-{label}.json", wm)
+    try:  # the project keeps its own copy, so another build cannot overwrite this one's resume point
+        write_json(state_dir(project) / "working_memory.json", wm)
+        (state_dir(project) / "resume_brief.md").write_text(brief, encoding="utf-8")
+    except OSError as exc:
+        print(f"[checkpoint] note: could not write the project copy of the build state ({exc})")
 
 
 # ─── commands ─────────────────────────────────────────────────────────────────
@@ -186,9 +238,25 @@ def cmd_start(args: argparse.Namespace) -> int:
         persist(wm, project, "start")
         print(f"[checkpoint] continuing build {wm['build_id']} — next phase {wm['current_phase']}")
         return 0
+    own = load_project_wm(project)
+    if is_active(own) and not args.new:
+        if args.oc_root:
+            own["plugin_root"] = args.oc_root
+        persist(own, project, "start")
+        print(f"[checkpoint] continuing build {own['build_id']} from this project's saved state — "
+              f"next phase {own['current_phase']}")
+        return 0
     if is_active(wm) and Path(wm.get("project_dir", "")) != project:
-        print(f"[checkpoint] note: unfinished build {wm.get('build_id')} in {wm.get('project_dir')} is replaced")
+        print(f"[checkpoint] note: the unfinished build {wm.get('build_id')} in {wm.get('project_dir')} stays "
+              f"resumable — run /oc-resume inside that folder")
     wm = new_wm(project, args.oc_root)
+    wm["phase_in_progress"] = {"n": 1, "started_at": wm["started_at"]}
+    prompt_file = getattr(args, "prompt_file", None)
+    if prompt_file:
+        try:
+            wm["prompt"] = Path(prompt_file).expanduser().read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            print(f"[checkpoint] note: prompt file not readable ({exc})")
     persist(wm, project, "start")
     print(f"[checkpoint] build {wm['build_id']} started for {wm['project_name']} in {project}")
     return 0
@@ -228,8 +296,17 @@ def cmd_phase(args: argparse.Namespace) -> int:
     done.add(args.n)
     wm["phases_completed"] = sorted(done)
     wm["current_phase"] = args.n + 1
+    status = args.status
+    if args.n in GATE_PHASES and status == "ok":
+        verified, reasons = verdict_of(project)
+        if not verified and reasons != [NEVER_RAN]:  # the gate decides, not the wording of the agent that ran it
+            status = "fail"
+            print(f"[checkpoint] ⚠ Phase {args.n} recorded as FAILED, not ok — {'; '.join(reasons)}")
     wm.setdefault("phase_summaries", {})[str(args.n)] = args.summary
-    wm.setdefault("phase_status", {})[str(args.n)] = args.status
+    wm.setdefault("phase_status", {})[str(args.n)] = status
+    args.status = status
+    wm["phase_in_progress"] = ({"n": args.n + 1, "started_at": datetime.now().isoformat(timespec="seconds")}
+                               if args.n < 8 else {})
     if not ok:
         wm.setdefault("skills_skipped", {})[str(args.n)] = args.skills_skipped
     if args.n == 8:
@@ -245,6 +322,121 @@ def cmd_finish(args: argparse.Namespace) -> int:
     args.skills_skipped = getattr(args, "skills_skipped", None)
     args.summary = args.summary or "Delivery report written"
     return cmd_phase(args)
+
+
+def screenshots_fingerprint(shots: list[Path]) -> str:
+    """Same fingerprint as hooks/design-review.py: names and bytes of the tour screenshots."""
+    import hashlib
+    h = hashlib.sha256()
+    for p in shots:
+        h.update(p.name.encode())
+        h.update(p.read_bytes())
+    return h.hexdigest()
+
+
+def verdict_of(project: Path) -> tuple[bool, list[str]]:
+    """Is the build verified? Gate passed (or not applicable) and the screenshot review is complete."""
+    reasons: list[str] = []
+    try:
+        r = json.loads((project / ".onecommand" / "gate" / "result.json").read_text())
+    except (OSError, ValueError):
+        return False, [NEVER_RAN]
+    if not r.get("passed") and not r.get("not_applicable"):
+        acc = r.get("acceptance") or {}
+        failing = ", ".join(r.get("failed_steps") or []) or "unknown step"
+        extra = f", {acc.get('blocking_passed')}/{acc.get('blocking')} must-criteria" if acc else ""
+        reasons.append(f"quality gate FAILED at: {failing}{extra}")
+    elif not r.get("not_applicable"):
+        # result.json is the LAST run and may cover one stage only (a tour re-run after a UI fix).
+        # "Verified" needs every stage: the per-stage record, or one run of the whole gate.
+        try:
+            stages = json.loads((project / ".onecommand" / "gate" / "stages.json").read_text())
+        except (OSError, ValueError):
+            stages = None
+        if stages is not None:
+            open_stages = [f"{s} ({'failed' if s in stages else 'never ran'})" for s in GATE_STAGES
+                           if not (stages.get(s) or {}).get("passed")]
+            if open_stages:
+                reasons.append(f"gate stage(s) not passed: {', '.join(open_stages)}")
+        elif r.get("stage") not in WHOLE_GATE:
+            reasons.append(f"only the gate stage '{r.get('stage')}' ran — run the whole gate (--stage all)")
+    review = project / ".onecommand" / "tour" / "review.md"
+    if review.exists():
+        text = review.read_text(encoding="utf-8", errors="replace")
+        open_items = text.count("- [ ] ")
+        if open_items:
+            reasons.append(f"screenshot review open: {open_items} screenshot(s) not reviewed")
+    # Independent design review: required once it was prepared (web builds with tour screenshots).
+    review_dir = project / ".onecommand" / "design-review"
+    tour_dir = project / ".onecommand" / "tour"
+    shots = sorted(tour_dir.glob("*.png")) if tour_dir.is_dir() else []
+    # Required whenever the tour produced screenshots — not only when someone remembered to prepare it —
+    # and only a review of the CURRENT screenshots counts.
+    if shots or (review_dir / "packet.json").exists():
+        try:
+            design = json.loads((review_dir / "verdict.json").read_text())
+        except (OSError, ValueError):
+            design = None
+        if design is None:
+            reasons.append("independent design review not done")
+        elif shots and design.get("fingerprint") != screenshots_fingerprint(shots):
+            reasons.append("design review is older than the current screenshots")
+        elif not design.get("passed"):
+            reasons.append(f"design review not passed ({design.get('score')}/100)")
+    return not reasons, reasons
+
+
+def cmd_verdict(args: argparse.Namespace) -> int:
+    """The closing banner. It says "complete" only for a verified build."""
+    project = project_of(args)
+    verified, reasons = verdict_of(project)
+    width = 62
+    row = lambda text: "|" + text.center(width)[:width] + "|"  # noqa: E731
+    bar = "+" + "=" * width + "+"
+    fence = "`" * 3
+    head = "✅ OneCommand — Build Complete · verified" if verified else "⚠️ OneCommand — Build finished · NOT VERIFIED"
+    lines = [fence, bar, row(head), bar]
+    if not verified:
+        for reason in reasons:
+            lines += [row(part) for part in textwrap.wrap(reason, width - 4)]
+        lines += [row("Details: ONECOMMAND-DELIVERY.md · .onecommand/gate/errors.txt"),
+                  row("Continue: /oc-resume (repairs and re-runs the gate)"), bar]
+    lines += [row("OneCommand — Built by " + COMPANY), row(f"Copyright © {datetime.now().year} {COMPANY}"),
+              row("Alle Rechte vorbehalten · All rights reserved"), row(f">> {COMPANY_URL} <<"), bar, fence,
+              f"[>> {COMPANY_URL} <<](https://{COMPANY_URL})"]
+    print("\n".join(lines))
+    return 0 if verified else 1
+
+
+def cmd_resume(args: argparse.Namespace) -> int:
+    """Which build continues here? This project's own saved state wins over the global "last build"."""
+    project = project_of(args)
+    own, last = load_project_wm(project), load_wm()
+    wm = own if is_active(own) else None
+    if wm is not None:
+        # The state file travels with the folder: after a move or rename the folder we are in is the
+        # project, whatever path was stored when the build started.
+        wm["project_dir"] = str(project)
+    if wm is None and is_active(last) and (last.get("phases_completed") or last.get("phase_in_progress")):
+        wm = last
+    if wm is None:
+        print("STATUS: no_active_build")
+        return 0
+    target = Path(wm.get("project_dir") or project)
+    if not target.is_dir():
+        print(f"STATUS: error — the project folder of build {wm.get('build_id')} no longer exists: {target}")
+        return 1
+    persist(wm, target, "resume")
+    print(f"STATUS: resume phase={wm.get('current_phase', 1)}")
+    print(f"PROJECT: {wm.get('project_name', '?')} ({wm.get('app_type', '?')})")
+    print(f"PHASES_DONE: {wm.get('phases_completed', [])}")
+    print(f"BUILD_ID: {wm.get('build_id', '?')}")
+    print(f"PROJECT_DIR: {target}")
+    print(f"OC_ROOT: {wm.get('plugin_root') or ''}")
+    progress = wm.get("phase_in_progress") or {}
+    touched = touched_since(target, progress.get("started_at", "")) if progress.get("n") == wm.get("current_phase") else []
+    print(f"INTERRUPTED_FILES: {len(touched)}" + (f" — check them before continuing: {', '.join(touched[:12])}" if touched else ""))
+    return 0
 
 
 def cmd_status(args: argparse.Namespace) -> int:
@@ -266,7 +458,14 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("start", help="begin (or continue) a build")
     p.add_argument("--new", action="store_true", help="always start a new build")
+    p.add_argument("--prompt-file", help="file holding the user's prompt verbatim; stored with the build")
     p.set_defaults(func=cmd_start)
+
+    p = sub.add_parser("resume", help="find the build to continue here and make it the active one")
+    p.set_defaults(func=cmd_resume)
+
+    p = sub.add_parser("verdict", help="print the closing banner: complete only when the gate verified the build")
+    p.set_defaults(func=cmd_verdict)
 
     p = sub.add_parser("phase", help="mark a phase complete")
     p.add_argument("n", type=int, choices=list(PHASES))
