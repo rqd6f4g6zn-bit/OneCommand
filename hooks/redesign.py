@@ -942,9 +942,9 @@ WEEKDAYS_EN = {"monday": "Montag", "tuesday": "Dienstag", "wednesday": "Mittwoch
 RE_RATING = (re.compile(r"(?<![\d:.,])([1-5][,.]\d)\s*(?:★+|☆+|Sterne?)?\s*\(\s*(\d{1,3}(?:[.,]\d{3})*|\d+)\s*\)"),
              re.compile(r"(?<![\d:.,])([1-5][,.]\d)\b[^\n\d]{0,30}?(\d{1,3}(?:[.,]\d{3})*|\d+)\s*"
                         r"(?:Google-)?(?:Rezensionen|Rezension|Bewertungen|Bewertung|reviews?)", re.I))
-RE_WEBSITE = re.compile(r"(?<![@\w.])((?:https?://)?(?:www\.)?[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\."
-                        r"(?:de|com|net|org|eu|info|biz|at|ch|shop|online|site|salon|berlin|koeln|hamburg)"
+RE_WEBSITE = re.compile(r"(?<![@\w.])((?:https?://)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,24}"
                         r"(?:/[^\s,;]*)?)(?![\w@])", re.I)
+NOT_WEBSITE_SUFFIX = re.compile(r"\.(?:jpe?g|png|gif|webp|svg|pdf|docx?|xlsx?|html?|php|js|css)(?:/|$)", re.I)
 PROFILE_UI_WORDS = re.compile(r"^(?:Route|Speichern|Teilen|In der Nähe|An Smartphone senden|Übersicht|Rezensionen|"
                               r"Info|Fotos|Website|Webseite|Anrufen|Termin|Termin vereinbaren|Online-Termin|"
                               r"Öffnungszeiten|Geöffnet|Geschlossen|Schließt|Öffnet|Plus Code|Directions|Save|"
@@ -1167,7 +1167,7 @@ def phone_from(value: str) -> str:
 
 def tel_href(phone: str) -> str:
     """'0621 524324' → 'tel:+49621524324' (German numbers; international ones keep their prefix)."""
-    d = re.sub(r"[^\d+]", "", phone or "")
+    d = re.sub(r"[^\d+]", "", re.sub(r"\(\s*0\s*\)", "", phone or ""))
     if not d:
         return ""
     if d.startswith("00"):
@@ -1176,6 +1176,7 @@ def tel_href(phone: str) -> str:
         d = "+49" + d[1:]
     elif not d.startswith("+"):
         d = "+49" + d
+    d = re.sub(r"^(\+\d{2})0(?=[1-9])", r"\1", d) if d.startswith("+49") else d   # +490621… → +49621…
     return f"tel:{d}"
 
 
@@ -1198,7 +1199,10 @@ def profile_from_text(text: str, name: str = "") -> dict[str, Any]:
     """The visible text of a profile (rendered page or copied by hand) → profile fields."""
     lines = [clean(x) for x in text.splitlines() if clean(x)]
     prof: dict[str, Any] = {}
-    prof["name"] = name or next((x for x in lines if not PROFILE_UI_WORDS.match(x) and not re.search(r"\d", x)
+    def looks_like_data(x: str) -> bool:
+        return bool(rating_from(x)[0] is not None or RE_ADDRESS.search(x) or re.search(r"\b\d{1,2}[:.]\d{2}\b", x)
+                    or (phone_from(x) and len(re.sub(r"\D", "", x)) >= 7) or re.fullmatch(r"[\d\s,.()]+", x))
+    prof["name"] = name or next((x for x in lines if not PROFILE_UI_WORDS.match(x) and not looks_like_data(x)
                                  and 2 < len(x) < 90), "")
     prof["rating"], prof["review_count"] = rating_from(text)
     joined = "\n".join(lines)
@@ -1214,6 +1218,11 @@ def profile_from_text(text: str, name: str = "") -> dict[str, Any]:
             break
     prof["website"] = ""
     for m in RE_WEBSITE.finditer(joined):
+        cand = m.group(1)
+        if not re.match(r"(?:https?://|www\.)", cand, re.I) and cand.split("/")[0] != cand.split("/")[0].lower():
+            continue                                   # "St.Ingbert" is a town, not a domain
+        if NOT_WEBSITE_SUFFIX.search(m.group(1)) or not re.search(r"[a-z]{2,}$", m.group(1).split("/")[0].split(".")[-1], re.I):
+            continue
         site = website_from(m.group(1))
         if site and not any(k in site for k in SOCIAL):
             prof["website"] = site
@@ -1288,6 +1297,19 @@ def places_api_profile(query: str, place: dict[str, Any], key: str, verbose: boo
               "places.internationalPhoneNumber,places.regularOpeningHours,places.websiteUri,places.rating,"
               "places.userRatingCount,places.googleMapsUri,places.primaryTypeDisplayName,places.types,"
               "places.priceLevel,places.photos,places.businessStatus")
+    if place.get("place_id"):
+        # The link names the place exactly — Place Details instead of a text search.
+        req = urllib.request.Request(
+            f"https://places.googleapis.com/v1/places/{urllib.parse.quote(place['place_id'])}?languageCode=de",
+            headers={"X-Goog-Api-Key": key, "X-Goog-FieldMask": fields.replace("places.", "")})
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+                found = json.loads(resp.read(2 * 1024 * 1024).decode("utf-8"))
+            return place_from_api(found)
+        except urllib.error.HTTPError as exc:
+            log(f"  ! Places API (details) answered {exc.code} — falling back to the text search", verbose)
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+            log(f"  ! Places API: {str(exc).replace(key, '***')}", verbose)
     body: dict[str, Any] = {"textQuery": query, "languageCode": "de", "regionCode": "DE", "pageSize": 1}
     if "lat" in place:
         body["locationBias"] = {"circle": {"center": {"latitude": place["lat"], "longitude": place["lng"]},
@@ -1306,9 +1328,10 @@ def places_api_profile(query: str, place: dict[str, Any], key: str, verbose: boo
         log(f"  ! Places API: {str(exc).replace(key, '***')}", verbose)
         return None
     places = data.get("places") or []
-    if not places:
-        return None
-    p = places[0]
+    return place_from_api(places[0]) if places else None
+
+
+def place_from_api(p: dict[str, Any]) -> dict[str, Any]:
     hours = normalize_hours((p.get("regularOpeningHours") or {}).get("weekdayDescriptions") or [])
     return {
         "name": (p.get("displayName") or {}).get("text", ""),
@@ -1330,6 +1353,15 @@ def places_api_profile(query: str, place: dict[str, Any], key: str, verbose: boo
         "services": [],
         "social": {},
     }
+
+
+def renderable(url: str) -> bool:
+    """Only Google's own pages are opened in the browser — an unwrapped redirect to a local host never is."""
+    parts = urllib.parse.urlsplit(url)
+    host = parts.netloc.lower().split("@")[-1].split(":")[0]
+    return parts.scheme in ("http", "https") and is_google_link(url) and (
+        host in GOOGLE_SHORT_HOSTS or bool(RE_GOOGLE_HOST.match(host)) or host.startswith("maps.google.")) \
+        and public_host(parts.netloc)
 
 
 def render_profile(url: str, verbose: bool) -> dict[str, Any] | None:
@@ -1422,7 +1454,9 @@ def read_profile(link: str, out_dir: Path, verbose: bool, render: bool = True, t
                 profile, via = api, "Places API"
                 if api.get("place_id"):
                     place["place_id"] = api["place_id"]
-        if not profile and render:
+        if not profile and render and not renderable(final):
+            log(f"  ! {final} is neither a Google Maps page nor a public host — not opened in the browser", verbose)
+        elif not profile and render:
             rendered = render_profile(final, verbose)
             if rendered and (rendered.get("name") or rendered.get("text")):
                 final = rendered.get("url") or final
@@ -2967,7 +3001,9 @@ def check(spec: dict[str, Any], project: Path | None, base: Path) -> tuple[list[
     if project and manifest:
         for p in manifest.get("business") or []:
             name = Path(str(p.get("file") or "")).name
-            if p.get("rights") != "consent_given" and name and name in text:
+            src = str(p.get("src") or "")
+            used = (name and name in text) or (src and is_url(src) and src in text) or str(p.get("id")) in text
+            if p.get("rights") != "consent_given" and used:
                 errors.append(f"photo {p['id']} ({p.get('origin')}) is used in the project without the operator's "
                               f"consent — record it (redesign.py photos consent) or use a stock photo")
     call = ((r.get("header") or {}).get("call") or {})

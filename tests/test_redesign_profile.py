@@ -358,3 +358,71 @@ def test_check_keeps_the_google_module_and_finds_leaked_keys(project, tmp_path):
     (built / "google.ts").write_text('const secret = "GOCSPX-abcdefghijklmnopqrstuvwx1234";')
     res = rd(built, "check", "--spec", str(spec_path), "--project-dir", str(built))
     assert "OAuth client secret is in the code" in res.stdout, res.stdout
+
+
+def test_review_findings_on_profile_parsing():
+    mod = module()
+    assert mod.tel_href("+49 (0)621 524324") == "tel:+49621524324"
+    assert mod.tel_href("+49 0621 524324") == "tel:+49621524324"
+    p = mod.profile_from_text("Studio 54\n4,8(12)\nFriseursalon\nsalon-beispiel.io\nSt.Ingbert\n")
+    assert p["name"] == "Studio 54" and p["website"] == "https://salon-beispiel.io/"
+    assert mod.profile_from_text("Salon X\nwww.salon-x.co.uk\n")["website"].startswith("https://www.salon-x.co.uk")
+    assert mod.profile_from_text("Salon X\nfoto.jpg\nSt.Ingbert\n")["website"] == ""
+
+
+def test_only_google_pages_are_rendered(monkeypatch):
+    mod = module()
+    assert not mod.renderable("http://127.0.0.1:8080/admin")
+    assert not mod.renderable("https://salon-beispiel.de/")
+    monkeypatch.setattr(mod, "public_host", lambda host: True)
+    assert mod.renderable("https://www.google.com/maps/place/Salon/@49.1,8.4,17z")
+    called = []
+    monkeypatch.setattr(mod, "render_profile", lambda url, verbose: called.append(url))
+    monkeypatch.setattr(mod, "resolve_google_link", lambda url, verbose: ("http://localhost:5000/x", [url]))
+    monkeypatch.setattr(mod, "public_host", lambda host: False)
+    with pytest.raises(SystemExit):
+        mod.read_profile(SHARE, Path("."), False)
+    assert called == [], "a private target behind a Google redirect is never opened"
+
+
+def test_places_lookup_uses_the_parsed_place_id(monkeypatch):
+    mod = module()
+    seen = []
+
+    class Resp:
+        def __init__(self, body):
+            self.body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self, n):
+            return json.dumps(self.body).encode()
+
+    def fake_open(req, timeout):
+        seen.append((req.full_url, req.get_method()))
+        return Resp({"id": "ChIJabc", "displayName": {"text": "Salon Beispiel"}, "rating": 4.7, "userRatingCount": 38})
+
+    monkeypatch.setattr(mod.urllib.request, "urlopen", fake_open)
+    prof = mod.places_api_profile("https://www.google.com/maps/...", {"place_id": "ChIJabc"}, "key", False)
+    assert seen[0][0].startswith("https://places.googleapis.com/v1/places/ChIJabc") and seen[0][1] == "GET"
+    assert prof["name"] == "Salon Beispiel" and prof["place_id"] == "ChIJabc"
+
+
+def test_remote_business_photo_without_consent_is_caught(project, tmp_path):
+    spec = json.loads((project / ".onecommand/blueprint-spec.json").read_text())
+    built = tmp_path / "remote"
+    (built / ".onecommand/redesign").mkdir(parents=True)
+    for name in ("site.json", "research.json"):
+        (built / ".onecommand/redesign" / name).write_text((project / ".onecommand/redesign" / name).read_text())
+    write_json(built / ".onecommand/redesign/photos.json",
+               {"business": [{"id": "business-9", "kind": "business", "src": "https://img.example.com/salon.jpg",
+                              "source_url": "https://www.instagram.com/salon/", "rights": "consent_required"}],
+                "stock": []})
+    spec_path = write_json(built / ".onecommand-spec.json", spec)
+    (built / "page.tsx").write_text('<img src="https://img.example.com/salon.jpg" />')
+    res = rd(built, "check", "--spec", str(spec_path), "--project-dir", str(built))
+    assert "business-9" in res.stdout and "without the operator's consent" in res.stdout, res.stdout
