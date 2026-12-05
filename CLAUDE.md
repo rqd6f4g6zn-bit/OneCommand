@@ -149,9 +149,12 @@ Releasing: bump `version` in `.claude-plugin/plugin.json`, `.codex-plugin/plugin
 `install.sh` (the installer warns about unlisted skill directories). Test the installer against a
 throwaway home: `HOME=$(mktemp -d) ./install.sh --verbose`.
 
-Attribution: commits are authored by `Urban Holding UG <info@usc-software.de>`. Commit messages, PR
-descriptions and comments carry no AI attribution — no "Generated with …" line, no `Co-Authored-By`
-trailer, no session link. PR descriptions end with `*Urban Holding UG · usc-software-ug.de*`.
+Attribution: commits keep the signing identity that git is configured with (`user.name`, `user.email`,
+`user.signingkey`) — never override the author with `-c user.name=…`/`--author`: an address GitHub cannot
+match to the signing key shows every signed commit as "Unverified". The company (Urban Holding UG) is named
+in LICENSE, NOTICE and PR descriptions, not as commit author. Commit messages, PR descriptions and comments
+carry no AI attribution — no "Generated with …" line, no `Co-Authored-By` trailer, no session link. PR
+descriptions end with `*Urban Holding UG · usc-software-ug.de*`.
 
 Findings from a built project are fixed in the plugin (skills, agents, hooks), never in the built project.
 To test a skill rule, use a throwaway copy, and never present it as the plugin's output. Showcase images come
