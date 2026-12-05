@@ -128,6 +128,23 @@ headless (`claude --plugin-dir . -p '/onecommand:onecommand "…"'`) and scores 
 against `bench/baselines/` shows regressions. Builds run sequentially (they share
 `~/.onecommand/brain`). Use it to verify changes to skills, agents or the orchestrator.
 
+`--repeat N` builds every prompt N times and reports the spread per prompt; `quality_score` (design findings,
+open review items, weak tests, flaky tests, healing runs) separates green builds. `compare` works on per-prompt means.
+
+## Build state and closing verdict
+
+`hooks/checkpoint.py` keeps the build state in `~/.onecommand/brain` (the last build) **and** in
+`<project>/.onecommand/build-state/` — `resume` restores a project's own state, so a second build never takes a
+resume point away, and lists files an interrupted phase left behind. Phases 4 and 6 take their status from the gate.
+`verdict` prints the closing banner: "Build Complete · verified" only when the gate passed, the screenshot review
+is complete and a prepared design review passed; otherwise "NOT VERIFIED" with the reason. The user's prompt is
+written to `~/.onecommand/prompt.txt` with the Write tool and read via `--prompt-file` — never pasted into a shell.
+The company name in the banner is `COMPANY` in `hooks/checkpoint.py`.
+
+`skills/craft` is the working method every phase agent loads (understand, decide with a reason, thin slice,
+evidence, self-review, honest report); its guides `craft/spec|design|tests|healing` hold one bad and one good
+example per role. German quick start: `docs/SCHNELLSTART.md`.
+
 ## Dependencies (required plugins)
 
 These plugins must be installed for full functionality:
