@@ -2,6 +2,36 @@
 
 All notable changes to OneCommand. Versions follow `.claude-plugin/plugin.json`.
 
+## [Unreleased]
+
+Fewer tokens per build, same instructions. A website build loads about a third less instruction text
+(≈ 196k → 128k tokens, `bench/token-budget.py --compare 1bcd602`), and the orchestrator conversation that
+is read again on every turn shrinks by two thirds (≈ 25k → 9k tokens). No rule was shortened or dropped.
+
+### Changed
+- **Every skill is loaded once per agent.** Agent frontmatters no longer preload bundled skills: Claude Code
+  injected their full text at startup, and Step 0 loaded the same text again with `skill-catalog.py read`
+  (the read `check-read` verifies). Every agent's Step 0 now says to load a skill once and apply it.
+- **Phase runners load their skill through the catalog only.** The template read `SKILL.md` directly and the
+  pasted `for-phase` list loaded it a second time.
+- **Spec work and the delivery report run in subagents.** spec-analyzer, domain-blueprints and stack-detector
+  run in an Opus spec runner that also fixes the spec against the four spec gates; the orchestrator still
+  runs the gates for the verdict. delivery-reporter runs in a phase runner. Their text no longer stays in
+  the orchestrator conversation for the rest of the build.
+- **The orchestrator keeps what every build needs.** Game, ML, OS, mobile, voice and video dispatch moved to
+  `orchestrator/build-targets.md` (read only for those targets, routing table stays inline); the Phase 3b
+  integration steps and Docker templates moved to `orchestrator/integration.md`, read by that subagent.
+
+### Added
+- **Spec guides.** Parts that only some specs need moved into guides that load when the spec needs them and
+  that `check-read` then requires like the skill itself (`SPEC_GUIDES` in `hooks/skill-catalog.py`):
+  `live-integrations/oauth`, `/push`, `/flutter-login`; `acceptance-tester/wordpress`,
+  `self-healer/wordpress`, `exceed-expectations/wordpress`. spec-analyzer's game and OS field definitions
+  are guides it loads when it detects such a project. `verify-bundled` fails when a guide file is missing.
+- **`bench/token-budget.py`** measures the instruction tokens of a build per context (orchestrator, each
+  agent and runner) for a scenario (`website`, `wordpress`, `web-app`), for any git ref; `--compare <ref>`
+  shows the change, `--api` counts exactly with count_tokens.
+
 ## [1.18.0] — 2026-11-21
 
 Websites can show their product in 3D without getting slow.

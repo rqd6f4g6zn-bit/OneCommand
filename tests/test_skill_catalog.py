@@ -202,19 +202,22 @@ def test_check_read_detects_a_skill_loaded_in_an_older_version(env, tmp_path):
     assert out.returncode == 1 and "superpowers:frontend-design: loaded in an older version" in out.stdout
 
 
-def test_every_agent_loads_its_skills_and_names_only_existing_ones():
+def test_every_agent_loads_its_skills_once_and_names_only_existing_ones():
     import re
     for agent in sorted((REPO / "agents").glob("*.md")):
         text = agent.read_text()
         front = text.split("\n---", 1)[0]
         listed = re.findall(r"^  - (\S+)$", front.split("skills:", 1)[1], re.M) if "skills:" in front else []
-        for name in listed:
-            bare = name.removeprefix("onecommand:")
-            if ":" not in bare:
-                assert (REPO / "skills" / bare / "SKILL.md").exists(), f"{agent.name}: skill {name} does not exist"
-                assert f"onecommand:{bare}" in listed and bare in listed, f"{agent.name}: list {bare} bare and namespaced"
+        # Step 0 loads bundled skills with `skill-catalog.py read` (recorded, checked by check-read). A
+        # frontmatter preload of the same skill puts its full text into the context a second time.
+        bundled = [n for n in listed if ":" not in n.removeprefix("onecommand:")]
+        assert not bundled, f"{agent.name}: preloads bundled skills {bundled} that Step 0 loads anyway"
+        own = re.search(r"Your own skills are mandatory: (.+?)\.\n", text)
+        for name in re.findall(r"`([a-z0-9-]+)`", own.group(1) if own else ""):
+            assert (REPO / "skills" / name / "SKILL.md").exists(), f"{agent.name}: skill {name} does not exist"
         assert "## Step 0 — Load your skills" in text, f"{agent.name}: no skill-loading step"
         assert "check-read" in text
+        assert "never load a skill a second time" in text, f"{agent.name}: no load-once rule"
     frontend = (REPO / "agents" / "frontend-agent.md").read_text()
     assert "Invoke frontend-design" not in frontend and "Use the `ui-ux-pro-max` skill" not in frontend
 
@@ -253,3 +256,53 @@ def test_library_markdown_is_in_sync():
     expected = mod.library_markdown(mod.library_entries(REPO, Path("/nonexistent-home")))
     assert (REPO / "skills" / "LIBRARY.md").read_text() == expected, \
         "skills/LIBRARY.md is stale — run: python3 hooks/skill-catalog.py library --markdown"
+
+
+def test_spec_guides_are_loaded_only_when_the_spec_needs_them(env):
+    home, project = env
+    spec = project / ".onecommand-spec.json"
+    write_json(spec, {"project_name": "T", "app_type": "web-app", "build_targets": ["web"],
+                      "production_dependencies": ["email"]})
+    scan(home, project)
+    decide(project, GOOD)
+    cat(project, "check")
+    phase3, phase4 = cat(project, "for-phase", "3").stdout, cat(project, "for-phase", "4").stdout
+    assert "read live-integrations --phase 3" in phase3
+    assert "live-integrations/" not in phase3 and "/wordpress" not in phase4  # e-mail only, no WordPress
+
+    write_json(spec, {"project_name": "T", "app_type": "web-app", "build_targets": ["web", "mobile"],
+                      "production_dependencies": ["email", "oauth", "firebase"], "wordpress": {"theme": "t"}})
+    scan(home, project)
+    cat(project, "check")
+    phase3, phase4 = cat(project, "for-phase", "3").stdout, cat(project, "for-phase", "4").stdout
+    for g in ("oauth", "push", "flutter-login"):
+        assert f"read live-integrations/{g} --phase 3" in phase3
+    assert "read acceptance-tester/wordpress --phase 4" in phase4 and "read self-healer/wordpress --phase 4" in phase4
+    for name in ("acceptance-tester", "self-healer", "wordpress-builder"):
+        cat(project, "read", name, "--phase", "4")
+    out = cat(project, "check-read", "4")
+    assert out.returncode == 1 and "self-healer/wordpress: assigned to phase 4 but never loaded" in out.stdout
+    for name in ("acceptance-tester/wordpress", "self-healer/wordpress"):
+        assert len(cat(project, "read", name, "--phase", "4").stdout) > 500
+    assert cat(project, "check-read", "4").returncode == 0
+
+
+def test_every_guide_exists():
+    out = py("skill-catalog.py", "verify-bundled", "--oc-root", str(REPO))
+    assert out.returncode == 0, out.stdout
+
+
+def test_game_and_os_specs_require_the_spec_analyzer_field_guides(env):
+    home, project = env
+    spec = project / ".onecommand-spec.json"
+    for target in ("game", "os"):
+        write_json(spec, {"project_name": "T", "app_type": target, "build_targets": [target]})
+        scan(home, project)
+        decide(project, GOOD)
+        cat(project, "check")
+        assert f"read spec-analyzer/{target} --phase 1" in cat(project, "for-phase", "1").stdout
+        out = cat(project, "check-read", "1")
+        assert out.returncode == 1 and f"spec-analyzer/{target}: assigned to phase 1 but never loaded" in out.stdout
+    write_json(spec, {"project_name": "T", "app_type": "website", "build_targets": ["web"]})
+    scan(home, project)
+    assert "spec-analyzer/" not in cat(project, "for-phase", "1").stdout

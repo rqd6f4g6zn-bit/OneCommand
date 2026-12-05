@@ -9,6 +9,7 @@ OneCommand is a Claude Code plugin that builds complete, production-ready softwa
 commands/                    # Slash commands (/onecommand, /onecommand-status, /oc-save, /oc-resume, /oc-doctor, /oc-update, /oc-skills, /emil, /unslop)
 skills/                      # Reusable skills invoked by agents and commands
 agents/                      # Specialized agents for each build phase
+orchestrator/                # parts of the orchestrator read only when needed (build targets, 3b steps)
 hooks/                       # hooks.json (SessionStart auto-update) + build scripts (see below)
 docs/superpowers/            # Design specs and implementation plans
 ```
@@ -122,6 +123,11 @@ real job from a test.
 headless (`claude --plugin-dir . -p '/onecommand:onecommand "…"'`) and scores them; `compare`
 against `bench/baselines/` shows regressions. Builds run sequentially (they share
 `~/.onecommand/brain`). Use it to verify changes to skills, agents or the orchestrator.
+
+`bench/token-budget.py --compare main` measures the instruction text a build loads per context (no build,
+no model call). Keep it from growing: load every skill once (no frontmatter preload of bundled skills —
+Step 0 reads them), put text only some specs need into a spec guide (`skills/<skill>/guides/<name>/GUIDE.md`,
+`SPEC_GUIDES` in `hooks/skill-catalog.py`), and keep target-specific orchestration in `orchestrator/`.
 
 ## Dependencies (required plugins)
 

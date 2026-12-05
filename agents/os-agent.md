@@ -3,9 +3,6 @@ name: os-agent
 description: Orchestrates generation of a complete custom Linux-based operating system. Reads the spec, invokes os-builder skill, optionally runs a Docker-based build test, and delivers a complete buildable OS project.
 model: sonnet
 tools: Read, Write, Edit, Bash, Glob, Grep
-skills:
-  - os-builder
-  - onecommand:os-builder
 ---
 
 # OS Agent
@@ -22,6 +19,8 @@ assigned skill that was not loaded.
 
 - Your prompt contains a "SKILLS FOR PHASE" list: run the `read` command shown for every skill that touches
   your part of the work. Your own skills are mandatory: `os-builder`.
+- Load each skill once. Later steps that say "invoke", "use" or "apply" a skill mean: apply the text you
+  loaded — never load a skill a second time (Skill tool, Read or another `read`) unless `check-read` asks for it.
 - No list in your prompt: run `python3 "$OC_ROOT/hooks/skill-catalog.py" --project-dir "$PROJECT_DIR" for-phase 2`
   and load from its output. No catalog yet: `… read <skill> --phase 2` still works for bundled skills.
 - Something in your task is not covered by the list (PDF export, charts, payments, a domain you do not

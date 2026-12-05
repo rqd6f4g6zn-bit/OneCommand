@@ -119,3 +119,42 @@ def test_compare_flags_regressions(tmp_path):
     assert "1 regression(s)" in out.stdout and "3/3→2/3" in out.stdout and "new" in out.stdout
     ok = run([*BENCH, "compare", str(after), str(after)])
     assert ok.returncode == 0
+
+
+# ─── bench/token-budget.py ────────────────────────────────────────────────────
+
+BUDGET = [sys.executable, str(REPO / "bench" / "token-budget.py")]
+
+
+def test_token_budget_measures_every_scenario_of_the_working_tree():
+    for scenario in ("website", "wordpress", "web-app"):
+        out = run([*BUDGET, "--scenario", scenario, "--json"])
+        assert out.returncode == 0, out.stderr
+        after = json.loads(out.stdout)["after"]
+        names = {c["name"]: c for c in after["contexts"]}
+        assert after["total"] > 0 and "orchestrator" in names
+        assert "unassigned" not in names, "a skill of this scenario has no owner in bench/token-budget.py OWNERS"
+        # Load once: no context gets the same skill twice (preload + read, runner file read + read).
+        for c in after["contexts"]:
+            assert not any("×" in l["what"] for l in c["loads"]), c["name"]
+            preloaded = {l["what"].split(" (")[0] for l in c["loads"] if "preload" in l["what"]}
+            read = {l["what"].split(" (")[0] for l in c["loads"] if " (phase" in l["what"]}
+            assert not preloaded & read, f"{c['name']}: {preloaded & read} preloaded and read"
+    wordpress = json.loads(run([*BUDGET, "--scenario", "wordpress", "--json"]).stdout)["after"]
+    loads = {l["what"] for c in wordpress["contexts"] for l in c["loads"]}
+    assert "self-healer/wordpress (phase 4)" in loads  # spec guides are counted when the spec needs them
+    website = json.loads(run([*BUDGET, "--json"]).stdout)["after"]
+    assert not any("/wordpress" in l["what"] for c in website["contexts"] for l in c["loads"])
+
+
+def test_token_budget_rejects_an_unknown_ref():
+    out = run([*BUDGET, "--compare", "no-such-ref-xyz"])
+    assert out.returncode == 2 and "unknown git ref" in out.stderr
+
+
+def test_orchestrator_never_loads_a_skill_twice():
+    text = (REPO / "commands" / "onecommand.md").read_text()
+    assert "Read $OC_ROOT/skills/<skill>/SKILL.md" not in text  # runner template: catalog read only
+    assert "invoke the `spec-analyzer` skill" not in text  # spec work runs in the spec runner
+    assert "Invoke the `delivery-reporter` skill" not in text
+    assert (REPO / "orchestrator" / "build-targets.md").is_file() and (REPO / "orchestrator" / "integration.md").is_file()
