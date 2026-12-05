@@ -23,13 +23,14 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
-import gzip
 import hashlib
 import html
+import ipaddress
 import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -38,6 +39,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import urllib.robotparser
+import zlib
 from collections import Counter
 from html.parser import HTMLParser
 from pathlib import Path
@@ -198,17 +200,68 @@ def digits(text: str) -> str:
     return "49" + d[1:] if d.startswith("0") and not d.startswith("00") else d.lstrip("0")
 
 
-class Fetcher:
-    """Polite HTTP client: one User-Agent, robots.txt, a delay between requests, size limits."""
+def public_host(host: str) -> bool:
+    """True when every address the host resolves to is public (no loopback, private, link-local, metadata)."""
+    host = host.lower().split("@")[-1].split(":")[0].strip("[]")
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except (socket.gaierror, UnicodeError, OSError):
+        return False
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0].split("%")[0])
+        except ValueError:
+            return False
+        if not ip.is_global:
+            return False
+    return bool(infos)
 
-    def __init__(self, delay: float, verbose: bool, respect_robots: bool = True):
+
+def gunzip(body: bytes, limit: int) -> bytes:
+    """Decompress at most limit + 1 bytes — a small gzip bomb must not expand to gigabytes."""
+    try:
+        d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        return d.decompress(body, limit + 1)
+    except zlib.error:
+        return body
+
+
+class Fetcher:
+    """Polite HTTP client: one User-Agent, robots.txt, a delay between requests, size limits.
+
+    Only the requested site and public hosts are reached — also after a redirect — so a crawled page cannot make
+    the crawler fetch services on the local network (SSRF)."""
+
+    def __init__(self, delay: float, verbose: bool, respect_robots: bool = True, site: str = ""):
+        self.site = site
+        self._public: dict[str, bool] = {}
         self.delay = delay
         self.verbose = verbose
         self.respect_robots = respect_robots
         self.robots: dict[str, urllib.robotparser.RobotFileParser | None] = {}
         self.last = 0.0
         self.requests = 0
-        self.opener = urllib.request.build_opener()   # reads the proxy settings now, not at import time
+        fetcher = self
+
+        class SafeRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                if not fetcher.reachable(newurl):
+                    raise urllib.error.HTTPError(newurl, 403, "redirect to a non-public host refused", headers, fp)
+                return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+        # Built now so it reads the proxy settings of this process, not those at import time.
+        self.opener = urllib.request.build_opener(SafeRedirect)
+
+    def reachable(self, url: str) -> bool:
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.netloc:
+            return False
+        host = host_key(parts.netloc)
+        if self.site and host == self.site:
+            return True                       # the site the user asked for, even on a local address
+        if host not in self._public:
+            self._public[host] = public_host(parts.netloc)
+        return self._public[host]
 
     def allowed(self, url: str) -> bool:
         if not self.respect_robots:
@@ -234,6 +287,9 @@ class Fetcher:
     def get(self, url: str, limit: int = MAX_HTML_BYTES, check_robots: bool = True
             ) -> tuple[int, bytes, str, str]:
         """→ (status, body, content type, final url). Status 0 = network error, -1 = blocked by robots.txt."""
+        if not self.reachable(url):
+            log(f"  ! {url}: not the requested site and not a public host — skipped", self.verbose)
+            return -2, b"", "", url
         if check_robots and not self.allowed(url):
             return -1, b"", "", url
         wait = self.delay - (time.monotonic() - self.last)
@@ -248,10 +304,7 @@ class Fetcher:
             with self.opener.open(req, timeout=TIMEOUT) as resp:
                 body = resp.read(limit + 1)
                 if resp.headers.get("Content-Encoding") == "gzip":
-                    try:
-                        body = gzip.decompress(body)
-                    except OSError:
-                        pass
+                    body = gunzip(body, limit)
                 ctype = resp.headers.get("Content-Type", "")
                 return resp.status, body[:limit] if len(body) > limit else body, ctype, resp.geturl()
         except urllib.error.HTTPError as exc:
@@ -517,10 +570,7 @@ def sitemap_urls(fetcher: Fetcher, origin: str, site: str, limit: int = 500) -> 
         if status != 200 or not body:
             continue
         if sm.endswith(".gz"):
-            try:
-                body = gzip.decompress(body)
-            except OSError:
-                continue
+            body = gunzip(body, 8 * 1024 * 1024)
         text = body.decode("utf-8", "replace")
         locs = [html.unescape(x.strip()) for x in re.findall(r"<loc>\s*([^<]+?)\s*</loc>", text)]
         if "<sitemapindex" in text:
@@ -618,7 +668,7 @@ def crawl(start: str, out_dir: Path, max_pages: int, delay: float, images: bool,
     start_url = normalize_url(start if "://" in start else f"https://{start}")
     if not start_url:
         raise SystemExit(f"[redesign] not a web address: {start}")
-    fetcher = Fetcher(delay, verbose, respect_robots)
+    fetcher = Fetcher(delay, verbose, respect_robots, site=host_key(urllib.parse.urlsplit(start_url).netloc))
     findings: list[dict[str, str]] = []
     status, body, ctype, final = fetcher.get(start_url)
     if status == 0 and start_url.startswith("https://"):
@@ -634,6 +684,7 @@ def crawl(start: str, out_dir: Path, max_pages: int, delay: float, images: bool,
     final = normalize_url(final) or start_url
     origin = "{0.scheme}://{0.netloc}".format(urllib.parse.urlsplit(final))
     site = host_key(urllib.parse.urlsplit(final).netloc)
+    fetcher.site = site
     if final.startswith("http://"):
         findings.append({"severity": "high", "topic": "security", "finding": "Kein HTTPS — die Seite lädt unverschlüsselt."})
 
@@ -1196,6 +1247,11 @@ def validate_research(data: Any) -> tuple[list[str], list[str]]:
                 errors.append(f"{where}: a date next to a person — birth dates are never collected")
             if not re.search(r"\(|,|–|-", str(f.get("value"))) and not f.get("role"):
                 errors.append(f"{where}: a person needs their business role (e.g. 'Anna Muster (Geschäftsführerin)')")
+        if f.get("category") == "review_summary" and (
+                re.search(r"[„“\"«»]|\b(?:Herr|Frau)\b|\b[A-ZÄÖÜ][a-zäöüß]+ [A-ZÄÖÜ]\.", str(f.get("value")))
+                or not re.search(r"\d", str(f.get("value")))):
+            errors.append(f"{where}: review_summary is an aggregate (platform, average, count) — no quotes, no "
+                          f"reviewer names; themes go to reviews.themes in your own words")
         if f.get("category") == "competitor" and f.get("use") == "site":
             errors.append(f"{where}: competitors are for the analysis only — never shown on the site")
     reviews = data.get("reviews") or {}
@@ -1595,6 +1651,10 @@ def check(spec: dict[str, Any], project: Path | None, base: Path) -> tuple[list[
     if "crm" not in admin:
         errors.append("a redesign always ships administration software: blueprint.with must contain 'crm' "
                       "(and the industry's software when a blueprint matches)")
+    for planned in (r.get("admin") or {}).get("blueprints") or []:
+        if planned not in admin:
+            errors.append(f"the plan's admin software '{planned}' is missing from blueprint.with — keep it "
+                          f"(redesign.admin.blueprints)")
     if ref.get("platform") == "wordpress":
         notes.append("WordPress platform: the CRM still needs the custom admin — check the plan")
     industry = (r.get("admin") or {}).get("blueprints") or []
@@ -1660,6 +1720,12 @@ def check(spec: dict[str, Any], project: Path | None, base: Path) -> tuple[list[
         if redirects and "redirect" not in low:
             errors.append("the project defines no redirects — add every redesign.redirects entry (e.g. next.config "
                           "redirects(), permanent: true)")
+        else:
+            for x in redirects:
+                old = str(x.get("from", "")).split("?")[0].lower()
+                if old and old not in low:
+                    errors.append(f"redirect {x.get('from')} → {x.get('to')} is not defined in the project "
+                                  f"(next.config redirects(), permanent: true)")
     if industry:
         notes.append(f"admin software: {', '.join(industry)}")
     return errors, notes

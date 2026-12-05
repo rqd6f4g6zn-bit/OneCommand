@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import functools
+import gzip
 import http.server
+import importlib.util
 import json
+import sys
 import threading
 from pathlib import Path
 
 import pytest
 
-from conftest import REPO, py, write_json
+from conftest import HOOKS, REPO, py, write_json
 
 SITE = REPO / "tests" / "fixtures" / "redesign-site"
 NO_PROXY = {"NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"}
@@ -21,6 +24,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path.startswith("/weiter"):
+            # A page of the crawled site that redirects into the local network (SSRF attempt).
+            port = self.server.server_address[1]
+            self.send_response(302)
+            self.send_header("Location", f"http://localhost:{port}/impressum.html")
+            self.end_headers()
+            return
         if self.path == "/sitemap.xml":
             origin = f"http://127.0.0.1:{self.server.server_address[1]}"
             body = (SITE / "sitemap.xml").read_text().replace("__ORIGIN__", origin).encode()
@@ -261,7 +271,7 @@ def test_hours_match_by_times_not_by_spelling(project, tmp_path):
     built = tmp_path / "hours"
     (built / "lib").mkdir(parents=True)
     (built / "lib/hours.ts").write_text("export const hours = 'Dienstag bis Sonntag, 17.30 – 23.00 Uhr';")
-    spec_path = write_json(built / "spec.json", spec)
+    spec_path = write_json(built / ".onecommand-spec.json", spec)
     res = rd(built, "check", "--spec", str(spec_path), "--project-dir", str(built))
     assert "Öffnungszeiten" not in res.stdout, res.stdout
 
@@ -278,6 +288,7 @@ def test_research_template_lists_the_trades_portals(project):
     ({"category": "team_role", "field": "Geschäftsführung", "value": "Marco Rossi, geboren 01.02.1970"}, "private data"),
     ({"category": "contact", "field": "Privatadresse", "value": "Am Hang 3, Köln"}, "private data"),
     ({"category": "gossip", "field": "x", "value": "y"}, "is not allowed"),
+    ({"category": "review_summary", "field": "Google", "value": "„Bester Italiener der Stadt“ – Max M."}, "aggregate"),
     ({"category": "competitor", "field": "Wettbewerber", "value": "Osteria Luna", "use": "site"}, "analysis only"),
     ({"category": "contact", "field": "Telefon", "value": "0221 1", "source_url": ""}, "source_url missing"),
 ])
@@ -345,3 +356,48 @@ def test_redesign_skill_and_command_are_wired_in():
     orchestrator = (REPO / "commands" / "onecommand.md").read_text(encoding="utf-8")
     assert "redesign.py\" check --spec .onecommand-spec.json --project-dir" in orchestrator
     assert "Herkunft der Inhalte" in (REPO / "skills" / "delivery-reporter" / "SKILL.md").read_text(encoding="utf-8")
+
+
+def module():
+    spec = importlib.util.spec_from_file_location("redesign_under_test", HOOKS / "redesign.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, str(HOOKS))
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_fetcher_refuses_redirects_and_hosts_outside_the_site(origin, monkeypatch):
+    for k, v in NO_PROXY.items():
+        monkeypatch.setenv(k, v)
+    mod = module()
+    fetcher = mod.Fetcher(0, False, respect_robots=False, site="127.0.0.1")
+    assert fetcher.get(origin + "/impressum.html")[0] == 200
+    status, body, _, _ = fetcher.get(origin + "/weiter")
+    assert status == 403 and body == b"", "a redirect to another local host must not be followed"
+    port = origin.rsplit(":", 1)[1]
+    assert fetcher.get(f"http://localhost:{port}/impressum.html")[0] == -2
+    assert fetcher.get("http://169.254.169.254/latest/meta-data/")[0] == -2
+
+
+def test_gzip_is_decompressed_with_a_cap():
+    mod = module()
+    bomb = gzip.compress(b"0" * 20_000_000)
+    assert len(bomb) < 100_000
+    assert len(mod.gunzip(bomb, 1000)) == 1001
+
+
+def test_check_keeps_the_planned_industry_software(project):
+    out = checked(project, lambda s: s["blueprint"]["with"].remove("restaurant"))
+    assert "'restaurant' is missing" in out
+
+
+def test_project_check_verifies_each_redirect(project, tmp_path):
+    spec = json.loads((project / ".onecommand/blueprint-spec.json").read_text())
+    spec["redesign"]["facts"] = []
+    built = tmp_path / "redir"
+    built.mkdir()
+    spec_path = write_json(built / ".onecommand-spec.json", spec)
+    # The word "redirect" alone (an auth redirect) does not implement the old URLs.
+    (built / "middleware.ts").write_text("if (!session) return NextResponse.redirect('/login');")
+    res = rd(built, "check", "--spec", str(spec_path), "--project-dir", str(built))
+    assert "redirect /impressum.html → /impressum is not defined" in res.stdout, res.stdout
