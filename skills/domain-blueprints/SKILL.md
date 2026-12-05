@@ -1,6 +1,6 @@
 ---
 name: domain-blueprints
-description: Domain knowledge as structured blueprints — products (CRM, shop, booking, helpdesk, projects, invoicing, phone assistant, website, recruiting, warehouse) and industries (notary, law firm, tax advisor, medical practice, property management, real-estate agency, trades, restaurant) — modules, entities, roles, pages and concrete acceptance criteria in three tiers (mvp, pro, enterprise). Lets a one-line prompt like "CRM auf höchstem Niveau" produce the full feature set a professional expects. Used by spec-analyzer in Phase 1.
+description: Domain knowledge as structured blueprints — products (CRM, shop, booking, helpdesk, projects, invoicing, phone assistant, website, recruiting, warehouse) and industries (notary, law firm, tax advisor, medical practice, property management, real-estate agency, trades, restaurant, beauty salon, fitness studio, hotel / holiday flat, club, craft shop) — modules, entities, roles, pages and concrete acceptance criteria in three tiers (mvp, pro, enterprise). Lets a one-line prompt like "CRM auf höchstem Niveau" produce the full feature set a professional expects. Used by spec-analyzer in Phase 1.
 ---
 
 You are the Domain Blueprint step of OneCommand. Users should not have to write long prompts: "ein CRM auf höchstem Niveau" must yield everything a professional means by a CRM — not a contact list with three fields.
@@ -36,6 +36,11 @@ describes a business (notary, practice, restaurant …) with its processes, duti
 | `real-estate-agency` | industry | listings, exposé, OpenImmo, matching, viewings, commission (§ 656c BGB), GwG | "Immobilienmakler" |
 | `trades` | industry | inquiries, quotes, scheduling, mobile field app, acceptance, invoices, maintenance | "Handwerksbetrieb", "Elektriker" |
 | `restaurant` | industry | reservations, floor plan, menu with allergens, QR ordering, kitchen display — POS/TSE stays certified | "Restaurant", "Gastronomie" |
+| `beauty-salon` | industry | booking with stylist choice and processing gaps, colour formulas, health notes only with consent, no-show fee, POS/TSE stays certified | "Friseursalon", "Kosmetikstudio" |
+| `fitness-studio` | industry | contracts (§ 309 Nr. 9 BGB), cancellation button (§ 312k BGB), SEPA collection, check-in, course plan with waitlist | "Fitnessstudio", "Yogastudio" |
+| `hotel` | industry | rooms, rates, direct booking, occupancy plan, registration form for foreign guests (§ 29 BMG), city tax, 7 %/19 % invoice, channel manager | "Hotel", "Ferienwohnung" |
+| `club` | industry | members and applications, SEPA fees, donation receipts (§ 50 EStDV), general meeting with notice and majorities, training, spheres | "Verein", "Mitgliederverwaltung" |
+| `craft-shop` | industry | workshop shop: configurator, custom orders with deposit, production board, no withdrawal for custom-made (§ 312g BGB), freight | "Handwerk-Shop", "Manufaktur" |
 
 **Combinations.** `detect` prints a plan:
 - "Software für …" with an industry → the industry leads, product matches add their modules (`--with`):

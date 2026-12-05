@@ -59,6 +59,12 @@ never stops for `/clear`. auto-clear SAVE is a silent checkpoint after every pha
   Its design audit (`DESIGN_JS`: shipped fonts, code values, WCAG contrast, table lines, sidebar) adds
   measured findings that stay open until a re-run no longer finds them. It also reports every request to a
   third-party host (GDPR; allow-list `spec.allowed_third_parties`) and skips CMS back offices (/wp-admin).
+- `hooks/i18n-check.py` (spec `locales`): gate step `i18n` (static) — catalogs complete per language, no empty,
+  copied or placeholder-mismatched values, no hard-coded JSX text; step `i18n-live` (tour) — `<html lang>`,
+  hreflang + x-default, a language switch to the same page, screenshots per language and
+  `.onecommand/i18n/review.md`; `review-status` must pass before delivery. WordPress (spec `wordpress`): gettext
+  calls with the right text domain, `.po` per language with an up-to-date `.mo`, no text in template markup;
+  wp-gate.py runs both steps.
 - `hooks/wp-gate.py`: quality-gate.sh hands specs with a `wordpress` section to it — PHP lint, WordPress security
   rules (escaping, nonces, prepared SQL, ABSPATH guard, no remote fonts/CDNs, plugin budget), the real site on PHP's
   built-in server + SQLite (core via git, cached in ~/.onecommand/cache/wordpress), acceptance tests, UI tour.
@@ -78,6 +84,10 @@ never stops for `/clear`. auto-clear SAVE is a silent checkpoint after every pha
   validator rejects private data, reviewer names, facts without source) → plan `website --context <industry>
   --with <industry> --with crm` with `spec.redesign` (facts, 301 redirects, findings). `check` fails without CRM,
   on an uncovered old URL, on a demo fact the facts already give; `--project-dir` also on shown facts missing in code.
+- `hooks/handover.py manual|video|checklist|all|check` (Phase 8, delivery-reporter): the end customer's package in
+  `.onecommand/handover/` — manual PDF from the tour screenshots (login, roles, every screen with its module
+  features; Playwright prints it), walkthrough video via video.py with WebVTT chapters, go-live checklist (domain,
+  secrets, demo logins, services, env vars, compliance with sources, integrations, demo facts, languages).
 - `hooks/video.py probe|scenes|render|check`: website videos (ffmpeg) — cut, Ken Burns, MP4 + WebM + poster
   within `max_kb`; used by the `video-producer` skill when `spec.media.videos` is set.
 - `hooks/scene3d.py inspect|check`: 3D scenes on websites (spec `media.scenes`) — glTF size, triangles, texture
@@ -116,8 +126,8 @@ from the environment, redacted in every log. Never deploy unless the user asked 
 ## Domain Blueprints
 
 `skills/domain-blueprints/blueprints/<id>.json` — 10 products (crm, shop, booking, helpdesk, projects, invoicing,
-phone-assistant, website, recruiting, warehouse) and 8 industries (notary, law-firm, tax-advisor, medical-practice,
-property-management, real-estate-agency, trades, restaurant) — hold modules, entities, roles, pages, acceptance
+phone-assistant, website, recruiting, warehouse) and 13 industries (notary, law-firm, tax-advisor, medical-practice,
+property-management, real-estate-agency, trades, restaurant, beauty-salon, fitness-studio, hotel, club, craft-shop) — hold modules, entities, roles, pages, acceptance
 criteria per tier (mvp ⊂ pro ⊂ enterprise), `design`, `compliance` (§ sources) and `integrations`
 (connectable / export_only / not_possible). `detect` plans combinations (`--with` product modules, `--context`
 industry look and duties). No match → the spec needs a `domain_brief` (`blueprint.py brief`); `check` fails

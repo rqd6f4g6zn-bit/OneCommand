@@ -189,9 +189,12 @@ The user's raw project prompt (passed as $ARGUMENTS or from context).
    python3 "$OC_ROOT/hooks/ui-tour.py" validate --spec .onecommand-spec.json
    python3 "$OC_ROOT/hooks/perf-gate.py" validate --spec .onecommand-spec.json        # performance_budget
    python3 "$OC_ROOT/hooks/monitoring-check.py" validate --spec .onecommand-spec.json  # monitoring
+   python3 "$OC_ROOT/hooks/i18n-check.py" validate --spec .onecommand-spec.json        # locales
    ```
-   Exit 1 → fix every `✗` line. Exit 3 from the last two means the section is missing — every web build gets
-   both (see "Performance budget and error monitoring").
+   Exit 1 → fix every `✗` line. Exit 3 from perf-gate or monitoring-check means the section is missing — every
+   web build gets both (see "Performance budget and error monitoring"). A product in more than one language
+   (feature `i18n`, or the prompt names languages) gets `locales`: `{"default": "de", "supported": ["de", "en"],
+   "routing": "prefix"}`, translated slugs in `locales.paths` (`{"en": {"/leistungen": "/services"}}`).
 
 5b. **Validate the acceptance criteria** — the build must not start with an untestable spec (always run `python3 "$OC_ROOT/hooks/blueprint.py" check --spec .onecommand-spec.json`: with a blueprint it fails when a module or criterion was dropped, without one when the domain brief is missing or thin):
    ```bash

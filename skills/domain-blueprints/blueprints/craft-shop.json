@@ -1,0 +1,165 @@
+{
+  "id": "craft-shop",
+  "name": "Handwerk-Shop & Manufaktur",
+  "kind": "industry",
+  "version": 1,
+  "ui_language": "de",
+  "aliases": ["handwerk-shop", "handwerksshop", "handwerks-shop", "handwerkshop", "handwerker-shop", "handwerkershop", "manufaktur", "manufakturen", "manufaktur-shop", "kunsthandwerk", "kunsthandwerker", "handgemacht", "handgemachte", "handgefertigt", "handgefertigte", "maßanfertigung", "maßanfertigungen", "maßgefertigt", "produktkonfigurator", "möbelmanufaktur", "werkstattladen", "goldschmiede", "töpferei", "craft shop", "maker shop"],
+  "summary": "Shop einer Werkstatt: Produkte mit Varianten und Fertigungszeit, Konfigurator mit Live-Preis, Maßanfertigung von der Anfrage über Angebot und Anzahlung bis zur Fertigung, Werkstattplanung, Speditions- und Abholversand, Rechnungen, Materialbestand, Workshops und Händlerzugang.",
+  "design": {"personality": ["handwerklich", "ehrlich", "wertig"], "typefaces": {"display": "Instrument Serif", "text": "Public Sans"}, "palette": "warmes Holz- oder Tonbraun als Marke auf ungebleichtem Papierweiß, Werkstattansicht auf neutralem Grau; Fertigungsschritte als ruhige Stufenfarben", "density": "comfortable", "signature_ideas": ["Konfigurator mit Live-Vorschau und Preis, der jede Option mit Aufpreis und Einfluss auf die Lieferzeit zeigt", "Fertigungsstand für Kunden als Zeitleiste ('Zuschnitt', 'Oberfläche', 'Versandbereit') mit Werkstattfoto", "Werkstatt-Board: Aufträge als Karten in Spalten je Arbeitsschritt mit Liefertermin"], "references": ["Manufactum", "Etsy (Maker-Profil)", "e15 (Material und Herkunft)"], "avoid": ["Stockfotos statt eigener Werkstatt und Stücke", "'Sofort lieferbar' bei Stücken, die erst gefertigt werden", "Rabatt-Countdown und Druckelemente", "Rustikal-Klischees (Holzmaserung als Hintergrund, Schreibschrift)"]},
+  "roles": [
+    {"id": "admin", "name": "Inhaber / Meister", "can": "alles inkl. Produkte, Preise, Konfigurator-Regeln, Angebote, Rechnungen und Auswertungen"},
+    {"id": "workshop", "name": "Werkstatt", "can": "Fertigungsaufträge, Arbeitsschritte melden, Fotos, Materialentnahme — keine Preise und keine Kundendaten außer Lieferadresse"},
+    {"id": "customer", "name": "Kunde", "can": "bestellen, Angebote annehmen, Fertigungsstand und Rechnungen sehen"},
+    {"id": "dealer", "name": "Händler", "can": "Händlerpreise sehen und bestellen", "tier": "enterprise"}
+  ],
+  "entities": [
+    {"name": "User", "fields": ["name", "email", "role", "active"], "tier": "mvp"},
+    {"name": "Product", "fields": ["slug", "name", "description", "material", "origin", "care", "basePrice", "leadTimeDays", "madeToOrder", "stock", "photos", "manufacturerInfo", "safetyInfo", "active"], "tier": "mvp"},
+    {"name": "Variant", "fields": ["productId", "name", "priceDelta", "stock", "sku"], "tier": "mvp"},
+    {"name": "ConfiguratorOption", "fields": ["productId", "group(size|material|finish|engraving)", "label", "priceDelta", "leadTimeDeltaDays", "constraints"], "tier": "mvp"},
+    {"name": "Customer", "fields": ["name", "email", "phone", "billingAddress", "shippingAddress", "marketingOptInAt"], "tier": "mvp"},
+    {"name": "Order", "fields": ["number", "customerId", "lines", "configuration", "subtotal", "shipping", "total", "customMade", "deliveryDate", "status(received|in_production|ready|shipped|picked_up|cancelled)", "paymentId"], "tier": "mvp"},
+    {"name": "CustomRequest", "fields": ["customerId", "description", "dimensions", "photos", "budget", "status(new|quoted|accepted|declined)"], "tier": "mvp"},
+    {"name": "Quote", "fields": ["requestId", "lines", "total", "depositPercent", "validUntil", "acceptedAt"], "tier": "mvp"},
+    {"name": "ProductionJob", "fields": ["orderId", "steps", "currentStep", "assignedTo", "dueDate", "photos"], "tier": "mvp"},
+    {"name": "Shipment", "fields": ["orderId", "method(parcel|freight|pickup)", "carrier", "trackingNumber", "deliveryWindow", "shippedAt"], "tier": "mvp"},
+    {"name": "Invoice", "fields": ["number", "orderId", "lines", "net", "vat", "depositDeducted", "issuedAt", "pdf"], "tier": "mvp"},
+    {"name": "Material", "fields": ["name", "unit", "onHand", "minLevel", "supplier", "price"], "tier": "pro"},
+    {"name": "BillOfMaterial", "fields": ["productId", "materialId", "quantity"], "tier": "pro"},
+    {"name": "Workshop", "fields": ["title", "date", "capacity", "price", "bookings"], "tier": "pro"},
+    {"name": "Review", "fields": ["orderId", "rating", "text", "verifiedPurchase", "publishedAt"], "tier": "pro"},
+    {"name": "Dealer", "fields": ["company", "vatId", "discountPercent", "minOrderValue", "approvedAt"], "tier": "enterprise"}
+  ],
+  "modules": [
+    {"id": "auth", "name": "Anmeldung & Rollen", "tier": "mvp",
+     "features": ["Login für Inhaber und Werkstatt", "Kundenkonto optional, Bestellung auch als Gast", "Werkstatt sieht keine Preise"],
+     "criteria": [
+       {"title": "Unauthenticated access to /admin/orders redirects to /login", "verification": "e2e", "start": "/admin/orders", "requires_auth": false, "steps": ["Open /admin/orders without a session"], "expected": ["URL is /login"]},
+       {"title": "Workshop staff cannot read order totals", "verification": "api", "steps": ["Log in as Werkstatt", "GET the production job of order 1001"], "expected": ["The response contains the steps and the shipping address", "The response contains no price, total or payment field"]}
+     ]},
+    {"id": "catalog", "name": "Produkte & Varianten", "tier": "mvp",
+     "features": ["Produkte mit Material, Herkunft, Pflege, Fotos aus der Werkstatt und Varianten", "Lagerware mit Bestand oder Fertigung auf Bestellung mit Fertigungszeit", "Herstellerangaben und Sicherheitshinweise je Produkt", "Lieferzeit am Produkt aus Bestand oder Fertigungszeit berechnet"],
+     "criteria": [
+       {"title": "A made-to-order product shows its lead time instead of 'in stock'", "verification": "e2e", "start": "/admin/products", "requires_auth": true, "steps": ["Create 'Esstisch Eiche' 1.890,00 €, made to order, lead time 35 days", "Open the product page"], "expected": ["The page shows 'Fertigung auf Bestellung – Lieferung in ca. 5 Wochen'", "The page does not show 'sofort lieferbar'", "The page shows manufacturer name and address"]}
+     ]},
+    {"id": "configurator", "name": "Konfigurator", "tier": "mvp",
+     "features": ["Optionen für Maße, Material, Oberfläche, Gravur mit Aufpreis und Einfluss auf die Lieferzeit", "Unzulässige Kombinationen werden gesperrt (z. B. Länge über 240 cm nur mit Mittelfuß)", "Konfiguration wird an Bestellung und Fertigungsauftrag übergeben"],
+     "criteria": [
+       {"title": "Options update price and lead time live and an invalid combination is blocked", "verification": "e2e", "start": "/shop/[slug]", "requires_auth": false, "steps": ["Open 'Esstisch Eiche' (1.890,00 €, 35 days)", "Choose length '220 cm' (+240,00 €) and finish 'geölt schwarz' (+120,00 €, +7 days)", "Choose length '260 cm' without 'Mittelfuß'"], "expected": ["Price shows '2.250,00 €' and lead time 'ca. 6 Wochen' after the second step", "After the third step 'In den Warenkorb' is disabled with the hint 'ab 240 cm nur mit Mittelfuß'"]}
+     ]},
+    {"id": "checkout", "name": "Bestellung & Zahlung", "tier": "mvp",
+     "features": ["Warenkorb mit Konfiguration, Versandart (Paket, Spedition, Abholung) und Gesamtpreis", "Button 'zahlungspflichtig bestellen' mit Zusammenfassung", "Widerrufsbelehrung — mit Hinweis, dass für nach Kundenwunsch angefertigte Stücke kein Widerrufsrecht besteht", "Zahlung per Karte, PayPal oder Vorkasse; Bestellbestätigung per E-Mail"],
+     "criteria": [
+       {"title": "A configured order names the missing right of withdrawal before the button", "verification": "e2e", "start": "/cart", "requires_auth": false, "steps": ["Add the configured 'Esstisch Eiche 220 cm' to the cart", "Choose 'Spedition' and enter the address", "Read the summary and click 'zahlungspflichtig bestellen', pay with the Stripe test card"], "expected": ["Before the button the summary says that custom-made items cannot be withdrawn", "Page shows an order number", "Outbox contains a confirmation with configuration, delivery estimate and withdrawal information"]},
+       {"title": "A stock item keeps the 14-day right of withdrawal", "verification": "e2e", "start": "/cart", "requires_auth": false, "steps": ["Add the stock item 'Schneidebrett Nuss'", "Open the summary"], "expected": ["The summary links the withdrawal policy with the 14-day period", "No notice about custom-made items is shown"]}
+     ]},
+    {"id": "custom-orders", "name": "Maßanfertigung", "tier": "mvp",
+     "features": ["Anfrage mit Beschreibung, Maßen, Fotos und Budget", "Angebot mit Positionen, Anzahlung und Gültigkeit", "Annahme online, Anzahlung per Zahlungslink, danach Fertigungsauftrag", "Schlussrechnung rechnet die Anzahlung an"],
+     "criteria": [
+       {"title": "An accepted quote with paid deposit creates a production job", "verification": "e2e", "start": "/admin/requests", "requires_auth": true, "steps": ["Request 'Wandregal Nussbaum 180 × 30 cm' from 'Eva Lang' exists", "Create a quote 980,00 € with 30 % deposit and send it", "As the customer accept the quote and pay 294,00 € with the Stripe test card"], "expected": ["Outbox contains the quote PDF to Eva Lang", "The quote shows 'angenommen – Anzahlung bezahlt'", "/workshop lists a job 'Wandregal Nussbaum 180 × 30 cm'"]}
+     ]},
+    {"id": "production", "name": "Werkstattplanung", "tier": "mvp",
+     "features": ["Fertigungsaufträge mit Arbeitsschritten je Produkt (z. B. Zuschnitt, Verleimen, Oberfläche, Endkontrolle)", "Board nach Arbeitsschritt mit Liefertermin und Verzug", "Werkstatt meldet Schritte und lädt Fotos hoch", "Kunde sieht den Fertigungsstand"],
+     "criteria": [
+       {"title": "A reported step shows on the customer's order status", "verification": "e2e", "start": "/workshop", "requires_auth": true, "steps": ["As Werkstatt move order 1001 from 'Zuschnitt' to 'Oberfläche' and upload a photo", "As the customer open /account/orders/1001"], "expected": ["The customer's timeline shows 'Oberfläche' as current step with the photo"]}
+     ]},
+    {"id": "shipping", "name": "Versand & Abholung", "tier": "mvp",
+     "features": ["Paketversand mit Etikett und Sendungsnummer", "Speditionsversand mit Lieferfenster zur Abstimmung", "Abholung in der Werkstatt mit Termin", "Versandkosten nach Gewicht, Maß und Zone"],
+     "criteria": [
+       {"title": "A shipped order sends tracking to the customer", "verification": "e2e", "start": "/admin/orders/[id]", "requires_auth": true, "steps": ["Order 1002 'Schneidebrett Nuss' is ready", "Click 'Versenden' with carrier 'DHL' and tracking number '00340434161234567890'"], "expected": ["The order shows status 'Versendet'", "Outbox contains a mail to the customer with the tracking number"]}
+     ]},
+    {"id": "invoicing", "name": "Rechnungen", "tier": "mvp",
+     "features": ["Rechnung nach § 14 UStG mit fortlaufender Nummer", "Anzahlungsrechnung und Schlussrechnung mit Abzug", "PDF per E-Mail und im Kundenkonto", "Kleinunternehmer-Hinweis, wenn eingestellt"],
+     "criteria": [
+       {"title": "The final invoice deducts the deposit", "verification": "e2e", "start": "/admin/orders/[id]", "requires_auth": true, "steps": ["Order 'Wandregal Nussbaum' 980,00 € has a paid deposit of 294,00 €", "Click 'Schlussrechnung erstellen'"], "expected": ["The invoice shows total 980,00 €, 'abzüglich Anzahlung 294,00 €' and 'Restbetrag 686,00 €'", "The invoice number follows the deposit invoice without a gap"]}
+     ]},
+    {"id": "materials", "name": "Material & Stückliste", "tier": "pro",
+     "features": ["Material mit Einheit, Bestand, Mindestbestand und Lieferant", "Stückliste je Produkt bucht Material bei Fertigungsstart ab", "Nachbestell-Liste"],
+     "criteria": [
+       {"title": "Starting production reduces material and triggers the reorder list", "verification": "e2e", "start": "/admin/materials", "requires_auth": true, "steps": ["'Eiche Leimholz 40 mm' has 6 m², minimum 4 m²; 'Esstisch Eiche' uses 2,5 m²", "Start production of one 'Esstisch Eiche'", "Open /admin/materials"], "expected": ["'Eiche Leimholz 40 mm' shows 3,5 m²", "It is listed under 'Nachbestellen'"]}
+     ]},
+    {"id": "workshops", "name": "Workshops & Kurse", "tier": "pro",
+     "features": ["Kurse in der Werkstatt mit Termin, Plätzen und Preis", "Buchung mit Zahlung, Warteliste", "Teilnehmerliste"],
+     "criteria": [
+       {"title": "A full workshop offers the waitlist", "verification": "e2e", "start": "/workshops", "requires_auth": false, "steps": ["'Schneidebrett selbst bauen' has 8 of 8 places booked", "Open the workshop"], "expected": ["Button 'Auf die Warteliste' is visible instead of 'Buchen'"]}
+     ]},
+    {"id": "reviews", "name": "Bewertungen", "tier": "pro",
+     "features": ["Bewertungsbitte nach Lieferung", "Kennzeichnung 'verifizierter Kauf' und Hinweis, wie Echtheit geprüft wird", "Keine Unterdrückung negativer Bewertungen"],
+     "criteria": [
+       {"title": "Only reviews from real orders are marked as verified", "verification": "api", "steps": ["POST a review with the token of delivered order 1002", "POST a review without an order token"], "expected": ["The first review shows 'verifizierter Kauf'", "The second review is stored without that mark"]}
+     ]},
+    {"id": "reports", "name": "Auswertungen", "tier": "pro",
+     "features": ["Umsatz je Produkt und Kanal", "Durchlaufzeit und Liefertermintreue", "Offene Anzahlungen"],
+     "criteria": [
+       {"title": "Dashboard and reports show the same 'Liefertermintreue (letzte 90 Tage)'", "verification": "e2e", "start": "/reports", "requires_auth": true, "steps": ["Seed 20 shipped orders in the last 90 days, 18 on or before the promised date", "Open /dashboard and /reports"], "expected": ["Both pages show 'Liefertermintreue (letzte 90 Tage)' with '90 %'"]}
+     ]},
+    {"id": "dealers", "name": "Händler & B2B", "tier": "enterprise",
+     "features": ["Händlerkonto mit Freigabe, USt-IdNr. und Rabatt", "Händlerpreise netto, Mindestbestellwert, Kauf auf Rechnung", "Kein Widerrufsrecht für Unternehmer"],
+     "criteria": [
+       {"title": "An approved dealer sees net dealer prices", "verification": "e2e", "start": "/shop/[slug]", "requires_auth": true, "steps": ["Log in as approved dealer with 30 % discount", "Open 'Schneidebrett Nuss' (89,00 € retail)"], "expected": ["The page shows a net dealer price of '52,35 €' (89,00 € gross → 74,79 € net, minus 30 %) marked 'zzgl. MwSt.'"]}
+     ]},
+    {"id": "marketplaces", "name": "Marktplätze", "tier": "enterprise",
+     "features": ["Produkte und Bestand an Etsy über deren API", "Bestellungen der Marktplätze landen in der Werkstattplanung"],
+     "criteria": [
+       {"title": "A marketplace order appears as a production job", "verification": "api", "steps": ["POST an order webhook from the marketplace sandbox for 'Schneidebrett Nuss'"], "expected": ["/admin/orders lists the order with source 'Etsy'", "Stock of 'Schneidebrett Nuss' decreases by 1"]}
+     ]}
+  ],
+  "metrics": [
+    {"id": "open_orders", "tier": "mvp", "label": "Offene Aufträge (aktuell)", "unit": "Anzahl", "definition": "Bestellungen mit Status eingegangen, in Fertigung oder versandbereit", "period": "aktuell (kein Zeitraum)", "shown_on": ["/dashboard", "/admin/orders"]},
+    {"id": "overdue_jobs", "tier": "mvp", "label": "Verzug (heute)", "unit": "Anzahl", "definition": "Fertigungsaufträge, deren Liefertermin vor heute liegt und die nicht versendet oder abgeholt sind", "period": "Heute", "shown_on": ["/dashboard", "/workshop"]},
+    {"id": "on_time_rate", "tier": "pro", "label": "Liefertermintreue (letzte 90 Tage)", "unit": "%", "definition": "Aufträge, die bis zum zugesagten Liefertermin versendet oder abgeholt wurden / alle versendeten oder abgeholten Aufträge der letzten 90 Tage", "period": "letzte 90 Tage", "shown_on": ["/dashboard", "/reports"]},
+    {"id": "revenue_month", "tier": "pro", "label": "Umsatz (dieser Monat)", "unit": "EUR", "definition": "Bruttosumme der im laufenden Kalendermonat gestellten Rechnungen abzüglich Gutschriften", "period": "Dieser Monat", "shown_on": ["/reports"]}
+  ],
+  "compliance": [
+    {"rule": "Kein Widerrufsrecht für Waren, die nach Kundenspezifikation angefertigt werden — Lagerware behält das 14-tägige Widerrufsrecht; beides vor der Bestellung klar sagen", "source": "§ 312g Abs. 2 Nr. 1 BGB; § 355 BGB", "tier": "mvp"},
+    {"rule": "Bestellbutton 'zahlungspflichtig bestellen' oder gleich eindeutig, wesentliche Merkmale, Gesamtpreis und Lieferzeit unmittelbar davor", "source": "§ 312j Abs. 2 und 3 BGB; Art. 246a § 1 EGBGB", "tier": "mvp"},
+    {"rule": "Gesamtpreise inkl. Umsatzsteuer, Versandkosten angeben", "source": "§§ 3, 6 PAngV", "tier": "mvp"},
+    {"rule": "Herstellername, Anschrift und Sicherheitsinformationen im Online-Angebot", "source": "Art. 19 VO (EU) 2023/988 (GPSR)", "tier": "mvp"},
+    {"rule": "Verpackungen vor dem ersten Verkauf im Verpackungsregister LUCID registrieren und an einem System beteiligen", "source": "§§ 7, 9 VerpackG", "tier": "mvp"},
+    {"rule": "Rechnungen mit Pflichtangaben und fortlaufender Nummer; Anzahlungen mit eigener Rechnung", "source": "§ 14 Abs. 4 und 5 UStG", "tier": "mvp", "scope": "software"},
+    {"rule": "Gewährleistung 2 Jahre auf neue Waren, auch bei Maßanfertigung", "source": "§§ 437, 438 BGB", "tier": "mvp"},
+    {"rule": "Bei Bewertungen angeben, ob und wie geprüft wird, dass sie von echten Käufern stammen", "source": "§ 5b Abs. 3 UWG", "tier": "pro"},
+    {"rule": "Werbung per E-Mail nur mit Einwilligung, Ausnahme für Bestandskunden mit Widerspruchsmöglichkeit", "source": "§ 7 Abs. 2 und 3 UWG", "tier": "pro"}
+  ],
+  "integrations": {
+    "connectable": ["Stripe und PayPal für Zahlungen, Anzahlungen und Zahlungslinks", "Paketdienste mit API für Etiketten und Sendungsverfolgung (z. B. DHL, DPD)", "Etsy über die Open API für Produkte, Bestand und Bestellungen", "E-Mail (SMTP)"],
+    "export_only": ["DATEV — Rechnungsausgangsbuch als Buchungsstapel", "Speditionsaufträge als PDF/CSV, wenn die Spedition keine API bietet", "Produktfeed (CSV/XML) für Preisportale"],
+    "not_possible": ["Bestellungen von Amazon Handmade ohne Verkäuferkonto und SP-API-Freigabe", "Automatische Registrierung im Verpackungsregister LUCID — erfolgt durch den Betreiber"]
+  },
+  "non_functional": [
+    {"tier": "mvp", "text": "Produkt- und Konfiguratorseiten laden auf 4G in unter 2,5 Sekunden; Fotos als AVIF/WebP in mehreren Größen"},
+    {"tier": "mvp", "text": "Konfiguratorpreis wird serverseitig neu berechnet; ein manipulierter Preis im Warenkorb wird abgelehnt"},
+    {"tier": "mvp", "text": "Werkstattansicht ist auf einem Tablet mit Handschuhen bedienbar (Ziele mindestens 48 px)"},
+    {"tier": "pro", "text": "Bestand wird bei gleichzeitigen Bestellungen nicht negativ"}
+  ],
+  "production_dependencies": {"mvp": ["email", "stripe"], "pro": ["email", "stripe"], "enterprise": ["email", "stripe"]},
+  "pages": {"mvp": ["/login", "/dashboard", "/shop", "/shop/[slug]", "/cart", "/checkout", "/order/[number]", "/massanfertigung", "/account/orders/[number]", "/admin/products", "/admin/orders", "/admin/orders/[id]", "/admin/requests", "/workshop", "/settings/shop", "/settings/users"], "pro": ["/admin/materials", "/workshops", "/admin/workshops", "/reports"], "enterprise": ["/admin/dealers", "/dealer/apply", "/admin/channels"]},
+  "website": {
+    "summary": "Werkstattwebseite: Stücke und Material, Werkstatt und Menschen, Anfrage für Maßanfertigung mit Fotos, Workshops und Händler.",
+    "design": {"palette": "Material- und Erdtöne der Werkstatt auf ungebleichtem Papierweiß; großformatige eigene Fotos von Stücken und Händen bei der Arbeit", "signature_ideas": ["Stück-Seiten mit Material, Herkunft des Holzes bzw. Tons und Pflege statt Marketing-Floskeln", "'So entsteht es' als Bildstrecke der Arbeitsschritte", "Maßanfertigungs-Anfrage mit Foto-Upload und Maßen direkt auf der Stück-Seite"], "references": ["Manufactum", "Rapha (Erzählen über Material)", "Hay (ruhige Produktseiten)"], "avoid": ["Stockfotos statt eigener Stücke", "Holzmaserung als Hintergrund", "Schreibschrift-Logos als Überschriften"]},
+    "page_map": {"/leistungen": "/stuecke", "/kontakt": "/anfrage", "/referenzen": "/werke", "/referenzen/[slug]": "/werke/[slug]", "/blog": "/werkstatt-notizen", "/blog/[slug]": "/werkstatt-notizen/[slug]"},
+    "exclude": {"case-studies": "Eine Werkstatt zeigt eigene Stücke und Auftragsarbeiten statt Kunden-Referenzen mit Kennzahlen — Modul 'werke'"},
+    "pages": {"mvp": ["/stuecke", "/stuecke/[slug]", "/anfrage", "/werkstatt"], "pro": ["/werke", "/werke/[slug]", "/workshops"], "enterprise": ["/haendler"]},
+    "entities": [
+      {"name": "Piece", "fields": ["slug", "name", "material", "origin", "dimensions", "care", "priceFrom", "leadTime", "photos"], "tier": "mvp"},
+      {"name": "CustomInquiry", "fields": ["piece", "description", "dimensions", "photos", "budget", "name", "email", "consent", "createdAt"], "tier": "mvp"},
+      {"name": "Work", "fields": ["slug", "title", "material", "year", "photos", "story"], "tier": "pro"},
+      {"name": "WorkshopDate", "fields": ["title", "date", "capacity", "price", "booked"], "tier": "pro"},
+      {"name": "DealerInquiry", "fields": ["company", "vatId", "contact", "email", "message", "createdAt"], "tier": "enterprise"}
+    ],
+    "modules": [
+      {"id": "stuecke", "name": "Stücke", "tier": "mvp", "features": ["Seite je Stück mit Material, Herkunft, Maßen, Pflege, Preis ab und Fertigungszeit", "Redaktion pflegt Stücke ohne Entwickler", "Strukturierte Daten (schema.org Product)"],
+       "criteria": [{"title": "Every piece page shows material, dimensions, price from and lead time", "verification": "e2e", "start": "/stuecke", "requires_auth": false, "steps": ["Open /stuecke", "Open the first piece"], "expected": ["The page shows material, dimensions, a price in the format 'ab 1.890,00 €' and a lead time", "The page has JSON-LD of type Product"]}]},
+      {"id": "anfrage", "name": "Anfrage Maßanfertigung", "tier": "mvp", "features": ["Anfrage mit Beschreibung, Maßen, bis zu 5 Fotos und Budget", "Fotos höchstens 10 MB, nur Bildformate", "Bestätigung an Kunde und Werkstatt"],
+       "criteria": [{"title": "A custom inquiry with photo mails workshop and customer", "verification": "e2e", "start": "/anfrage", "requires_auth": false, "steps": ["Fill 'Wandregal Nussbaum', dimensions '180 × 30 cm', upload one JPG", "Fill name 'Lena Berg' and e-mail 'lena@example.com'", "Accept the privacy notice and click 'Anfrage senden'"], "expected": ["Text 'Danke, Lena' is visible", "Outbox contains a mail to the workshop with the dimensions and the photo attached", "Outbox contains a confirmation to lena@example.com"]}, {"title": "A non-image upload is refused", "verification": "e2e", "start": "/anfrage", "requires_auth": false, "steps": ["Upload a file 'skizze.exe'", "Click 'Anfrage senden'"], "expected": ["A message names the allowed formats", "No mail is sent"]}]},
+      {"id": "werkstatt", "name": "Werkstatt & Menschen", "tier": "mvp", "features": ["Geschichte, Meister und Team mit Qualifikation", "Bildstrecke 'So entsteht es'", "Besuchszeiten und Anfahrt, Karte nur per Zwei-Klick"],
+       "criteria": [{"title": "The workshop page shows qualifications and visiting hours", "verification": "e2e", "start": "/werkstatt", "requires_auth": false, "steps": ["Open /werkstatt"], "expected": ["The page names the master craftsperson with qualification", "Visiting hours and address are visible", "No request goes to a map provider before consent"]}]},
+      {"id": "werke", "name": "Auftragsarbeiten", "tier": "pro", "features": ["Galerie ausgeführter Auftragsarbeiten mit Material, Jahr und Geschichte"],
+       "criteria": [{"title": "A commission page links to the custom inquiry", "verification": "e2e", "start": "/werke/[slug]", "requires_auth": false, "steps": ["Open the first commission", "Click 'Ähnliches anfragen'"], "expected": ["The inquiry form opens with the commission's title in the description"]}]},
+      {"id": "haendler", "name": "Händleranfrage", "tier": "enterprise", "features": ["Anfrage für Händlerkonditionen mit USt-IdNr."],
+       "criteria": [{"title": "A dealer inquiry without VAT ID is refused", "verification": "e2e", "start": "/haendler", "requires_auth": false, "steps": ["Fill company and e-mail, leave 'USt-IdNr.' empty", "Click 'Anfrage senden'"], "expected": ["A message asks for the VAT ID", "No mail is sent"]}]}
+    ],
+    "integrations": {"connectable": ["Shop der Werkstatt per Link oder Einbettung", "E-Mail (SMTP)"], "export_only": ["Google-Unternehmensprofil — Besuchszeiten dort manuell gleich halten"], "not_possible": ["Preise und Bestand live ohne Shop mit API"]}
+  }
+}

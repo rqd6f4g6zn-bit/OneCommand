@@ -7,12 +7,13 @@
 # swallowed by a pipe (`cmd | tee log; $?` reports tee's status, not cmd's).
 #
 # Stages:
-#   static  install → audit → prisma generate → API contract → typecheck → lint → build → unit tests
+#   static  install → audit → prisma generate → API contract → languages → typecheck → lint → build → unit tests
 #           → monitoring (hooks/monitoring-check.py static, when the spec has a "monitoring" section)
 #   e2e     database prep → Playwright acceptance tests → acceptance report
 #   tour    demo seed → production server → every page as every demo login, screenshots
 #           (hooks/ui-tour.py; skipped when the spec has no "demo" section), then test calls for
-#           phone assistants (hooks/call-sim.py, when the spec has a "voice" section), then the phone visit
+#           phone assistants (hooks/call-sim.py, when the spec has a "voice" section), the language
+#           check per language (hooks/i18n-check.py live, when the spec has "locales"), then the phone visit
 #           against spec.performance_budget (hooks/perf-gate.py: LCP, CLS, TBT, bytes per type, Lighthouse)
 #           and the error-monitoring probe (hooks/monitoring-check.py, when the spec has "monitoring")
 #   all     static, then e2e, then tour (each only runs when the previous one passed)
@@ -206,6 +207,13 @@ promote_warnings() {
 # spec_has <key> — true when .onecommand-spec.json has a non-null top-level key.
 spec_has() {
   [ -f .onecommand-spec.json ] && python3 -c 'import json,sys; sys.exit(0 if json.load(open(".onecommand-spec.json")).get(sys.argv[1]) is not None else 1)' "$1" 2>/dev/null
+}
+
+# spec_feature <name> — true when .onecommand-spec.json lists the feature (string or {"name": …}).
+spec_feature() {
+  [ -f .onecommand-spec.json ] && python3 -c 'import json,sys
+f = json.load(open(".onecommand-spec.json")).get("features") or []
+sys.exit(0 if sys.argv[1] in [str(x.get("name", x)) if isinstance(x, dict) else str(x) for x in f] else 1)' "$1" 2>/dev/null
 }
 
 # pkg_script <name> — prints the script body from package.json, empty if missing.
@@ -414,6 +422,13 @@ stage_static() {
     promote_warnings contract
   else
     skip_step contract "spec has no api_contract"
+  fi
+
+  # 2c. Languages (spec.locales) — every catalog complete, nothing untranslated, no hard-coded UI text.
+  # A spec with the feature "i18n" but no locales fails here instead of skipping the language checks.
+  if spec_has locales || spec_feature i18n; then
+    run_step i18n 120 python3 "$SCRIPT_DIR/i18n-check.py" static --project-dir "$PROJECT_DIR" --spec .onecommand-spec.json || failed=1
+    promote_warnings i18n
   fi
 
   # 3. typecheck
@@ -705,6 +720,13 @@ tour_pages() {
   fi
   [ "$rc" -eq 0 ] || return 1
   promote_warnings tour
+
+  # Languages: html lang, hreflang, language switch and screenshots per language on the production build.
+  if spec_has locales; then
+    run_step i18n-live "$E2E_TIMEOUT" python3 "$SCRIPT_DIR/i18n-check.py" live --project-dir "$PROJECT_DIR" \
+      --spec .onecommand-spec.json --out "$PROJECT_DIR/.onecommand/i18n" || { cat "$OUT_DIR/i18n-live.log"; return 1; }
+    cat "$OUT_DIR/i18n-live.log"
+  fi
 
   # Phone / voice assistants: scripted test calls against the production server.
   if spec_has voice; then

@@ -133,8 +133,12 @@ server with fresh secrets, every page as every demo login.
    `--stage tour`, review the new screenshots. Done when:
    ```bash
    python3 "$OC_ROOT/hooks/ui-tour.py" review-status
+   python3 "$OC_ROOT/hooks/i18n-check.py" review-status --spec .onecommand-spec.json   # spec.locales only (3 = n/a)
    ```
    exits 0. Max 3 review rounds; findings left after that go into the final report.
+   With `spec.locales` the tour stage also runs `i18n-live`: html lang, hreflang, the language switch to the
+   same page and screenshots per language in `.onecommand/i18n/review.md` — review them like the tour
+   (every UI text in that language, no truncated German words, switch visible on mobile).
 
 ## Stage D — phone visit and monitoring probe (part of the `tour` stage)
 

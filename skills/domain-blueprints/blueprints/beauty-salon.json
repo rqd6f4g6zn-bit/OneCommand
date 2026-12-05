@@ -1,0 +1,166 @@
+{
+  "id": "beauty-salon",
+  "name": "Friseur & Kosmetik",
+  "kind": "industry",
+  "version": 1,
+  "ui_language": "de",
+  "aliases": ["friseursalon", "friseurgeschäft", "friseurbetrieb", "friseursoftware", "friseur-software", "salonsoftware", "salon-software", "salonverwaltung", "haarsalon", "barbershop", "barbier", "kosmetikstudio", "kosmetiksalon", "kosmetikinstitut", "kosmetikerin", "nagelstudio", "beautysalon", "beauty-salon", "beauty salon", "wimpernstudio", "hair salon", "beauty studio"],
+  "summary": "Online-Terminbuchung mit Mitarbeiterwahl und Einwirkzeiten, Tageskalender je Stylist, Kundenkartei mit Farbrezepturen und Hautverträglichkeit (nur mit Einwilligung), Erinnerungen, Ausfallgebühr, Produktverkauf, Provisionen und Übergabe an eine zertifizierte Kasse.",
+  "design": {"personality": ["gepflegt", "einladend", "präzise"], "typefaces": {"display": "Fraunces", "text": "Manrope"}, "palette": "gedecktes Salbeigrün als Marke auf warmem Off-White; Kalender mit einer ruhigen Farbe je Mitarbeiter, Einwirkzeiten als schraffierte Blöcke; Status ohne Signalrot", "density": "comfortable", "signature_ideas": ["Tageskalender mit einer Spalte je Stylist, Einwirkzeiten als schraffierte Lücke, in die ein kurzer Termin passt", "Farbrezeptur-Karte im Kundenprofil: Marke, Nuance, Oxidant, Einwirkzeit, Datum — beim nächsten Termin mit einem Klick übernommen", "Buchungsstrecke in drei Schritten (Leistung, Mitarbeiter, Uhrzeit) mit sichtbarem Endpreis 'ab'"], "references": ["Treatwell", "Fresha", "Shore"], "avoid": ["Stockfotos makelloser Models statt eigener Arbeiten", "Kalender, der Einwirkzeiten als belegt blockiert", "Kassenoptik, die eine zertifizierte Kasse vortäuscht", "Pink-Gold-Klischee ohne Bezug zur Marke"]},
+  "roles": [
+    {"id": "admin", "name": "Inhaber / Salonleitung", "can": "alles inkl. Leistungen, Preise, Mitarbeiter, Provisionen, Kassenanbindung und Auswertungen"},
+    {"id": "reception", "name": "Empfang", "can": "Termine buchen und verschieben, Kunden anlegen, Produkte verkaufen, Rechnung an die Kasse übergeben", "tier": "pro"},
+    {"id": "stylist", "name": "Stylist / Kosmetikerin", "can": "eigener Kalender, Kundenkartei der eigenen Kunden inkl. Rezepturen, Termine abschließen"}
+  ],
+  "entities": [
+    {"name": "User", "fields": ["name", "email", "role", "color", "bookableOnline", "commissionRate", "active"], "tier": "mvp"},
+    {"name": "OpeningHours", "fields": ["weekday", "open", "close"], "tier": "mvp"},
+    {"name": "WorkingHours", "fields": ["userId", "weekday", "start", "end", "breakStart", "breakEnd"], "tier": "mvp"},
+    {"name": "Absence", "fields": ["userId", "from", "to", "type(vacation|sick|training)"], "tier": "mvp"},
+    {"name": "ServiceCategory", "fields": ["name", "sortOrder"], "tier": "mvp"},
+    {"name": "Service", "fields": ["categoryId", "name", "description", "priceFrom", "durationMinutes", "processingMinutes", "finishMinutes", "bookableOnline", "requiresPatchTest", "active"], "tier": "mvp"},
+    {"name": "StaffService", "fields": ["userId", "serviceId", "price", "durationMinutes"], "tier": "mvp"},
+    {"name": "Client", "fields": ["name", "email", "phone", "birthDate", "notes", "healthNotes", "healthConsentAt", "marketingOptInAt", "noShowCount"], "tier": "mvp"},
+    {"name": "Appointment", "fields": ["clientId", "userId", "serviceIds", "start", "end", "status(booked|arrived|completed|cancelled|no_show)", "source(online|phone|walk_in)", "cancelToken", "note"], "tier": "mvp"},
+    {"name": "ColorFormula", "fields": ["clientId", "appointmentId", "brand", "shades", "developer", "processingMinutes", "result", "createdBy", "createdAt"], "tier": "mvp"},
+    {"name": "RegisterHandover", "fields": ["appointmentId", "lines", "total", "posTransactionId", "tseTransactionNumber", "paidAt"], "tier": "mvp"},
+    {"name": "Reminder", "fields": ["appointmentId", "channel(email|sms)", "sendAt", "sentAt"], "tier": "pro"},
+    {"name": "Product", "fields": ["name", "brand", "price", "stock", "minStock", "purchasePrice", "active"], "tier": "pro"},
+    {"name": "Sale", "fields": ["productId", "quantity", "userId", "appointmentId", "at"], "tier": "pro"},
+    {"name": "Voucher", "fields": ["code", "initialValue", "balance", "issuedAt", "validUntil", "status(active|redeemed|expired)"], "tier": "pro"},
+    {"name": "CancellationPolicy", "fields": ["hoursBefore", "feePercent", "depositRequired", "text"], "tier": "pro"},
+    {"name": "Location", "fields": ["name", "address", "openingHours", "registerId"], "tier": "enterprise"},
+    {"name": "Membership", "fields": ["clientId", "plan", "monthlyFee", "includedServices", "startsAt", "endsAt"], "tier": "enterprise"}
+  ],
+  "modules": [
+    {"id": "auth", "name": "Anmeldung & Rollen", "tier": "mvp",
+     "features": ["Login für Salonleitung und Mitarbeiter", "Schneller Benutzerwechsel am Empfangs-Tablet per PIN", "Kunden buchen ohne Konto"],
+     "criteria": [
+       {"title": "Unauthenticated access to /calendar redirects to /login", "verification": "e2e", "start": "/calendar", "requires_auth": false, "steps": ["Open /calendar without a session"], "expected": ["URL is /login"]},
+       {"title": "A stylist cannot change service prices", "verification": "api", "steps": ["Log in as Stylist", "PATCH the price of 'Damenhaarschnitt' to 20,00 €"], "expected": ["HTTP 403", "/admin/services still shows 'Damenhaarschnitt ab 48,00 €'"]}
+     ]},
+    {"id": "services", "name": "Leistungskatalog", "tier": "mvp",
+     "features": ["Leistungen mit Kategorie, Preis ab, Dauer, Einwirkzeit und Nacharbeit", "Preis und Dauer je Mitarbeiter (Junior, Senior, Meister)", "Leistungen, die eine Verträglichkeitsprobe brauchen, sind online erst nach Probe buchbar", "Öffentliches Preisverzeichnis mit Endpreisen inkl. MwSt."],
+     "criteria": [
+       {"title": "Service price per stylist appears in the price list and in the booking", "verification": "e2e", "start": "/admin/services", "requires_auth": true, "steps": ["Create 'Balayage' with price 120,00 € for Junior 'Mia' and 150,00 € for Meisterin 'Sara', duration 30 min, processing 40 min, finish 30 min", "Open /preise", "Open /book, choose 'Balayage' and 'Sara'"], "expected": ["/preise lists 'Balayage ab 120,00 €' with a note that prices include VAT", "The booking shows '150,00 €' and '1 Std. 40 Min.' for Sara"]}
+     ]},
+    {"id": "online-booking", "name": "Online-Terminbuchung", "tier": "mvp",
+     "features": ["Leistung wählen, Mitarbeiter wählen oder 'egal', freie Uhrzeiten nur innerhalb Arbeitszeit und ohne Abwesenheit", "Einwirkzeiten bleiben buchbar für kurze Leistungen anderer Kunden", "Bestätigungs-E-Mail mit Termin, Preis ab und Storno-Link", "Doppelbuchung desselben Mitarbeiters ist ausgeschlossen"],
+     "criteria": [
+       {"title": "Client books online and receives a confirmation with a cancel link", "verification": "e2e", "start": "/book", "requires_auth": false, "steps": ["Choose 'Herrenhaarschnitt', stylist 'Mia', tomorrow 10:00", "Enter name 'Jonas Weber', e-mail and phone", "Click 'Termin verbindlich buchen'"], "expected": ["Page shows 'Termin bestätigt'", "Outbox contains a mail with date, '10:00', 'Mia' and a cancel link", "/calendar shows 'Jonas Weber · Herrenhaarschnitt' in Mia's column tomorrow at 10:00"]},
+       {"title": "A processing gap can be booked, a blocked slot cannot", "verification": "api", "steps": ["Sara has 'Balayage' tomorrow 09:00 with processing time 09:30–10:10", "POST a 30-minute 'Föhnen' for Sara at 09:35", "POST a second 'Föhnen' for Sara at 09:40"], "expected": ["First request returns 201", "Second request returns 409"]}
+     ]},
+    {"id": "calendar", "name": "Tageskalender", "tier": "mvp",
+     "features": ["Tages- und Wochenansicht mit einer Spalte je Mitarbeiter", "Termin per Ziehen verschieben, Dauer ändern, Walk-in eintragen", "Status angekommen, fertig, nicht erschienen", "Abwesenheiten und Pausen sperren den Kalender"],
+     "criteria": [
+       {"title": "Moving an appointment updates the column and notifies the client", "verification": "e2e", "start": "/calendar", "requires_auth": true, "steps": ["'Jonas Weber' is booked with Mia tomorrow 10:00", "Move the appointment to Sara at 11:00 and confirm 'Kunde benachrichtigen'", "Reload the page"], "expected": ["The appointment is in Sara's column at 11:00 after reload", "Outbox contains a mail to Jonas Weber with the new time '11:00'"]},
+       {"title": "An absence blocks online booking", "verification": "e2e", "start": "/admin/absences", "requires_auth": true, "steps": ["Enter vacation for 'Mia' next Monday", "Open /book, choose 'Herrenhaarschnitt' and 'Mia'"], "expected": ["Next Monday offers no time for Mia"]}
+     ]},
+    {"id": "clients", "name": "Kundenkartei & Rezepturen", "tier": "mvp",
+     "features": ["Kundenprofil mit Besuchshistorie, Leistungen und Notizen", "Farbrezepturen je Termin (Marke, Nuance, Oxidant, Einwirkzeit, Ergebnis) und Übernahme in den nächsten Termin", "Hautverträglichkeit, Allergien und Verträglichkeitsproben nur mit ausdrücklicher Einwilligung", "Datenauskunft und Löschung auf Anfrage"],
+     "criteria": [
+       {"title": "The last color formula is offered at the next appointment", "verification": "e2e", "start": "/clients/[id]", "requires_auth": true, "steps": ["Save formula 'Wella Koleston 7/1 + 8/0, 6 %, 35 Min.' for 'Anna Keller'", "Open Anna's next appointment and click 'Letzte Rezeptur übernehmen'"], "expected": ["The appointment shows '7/1 + 8/0, 6 %, 35 Min.'"]},
+       {"title": "Health notes cannot be saved without consent", "verification": "e2e", "start": "/clients/[id]", "requires_auth": true, "steps": ["Enter 'Allergie gegen PPD' under 'Verträglichkeit' without ticking 'Einwilligung liegt vor'", "Click 'Speichern'"], "expected": ["Error 'Ohne Einwilligung der Kundin nicht speicherbar' is visible", "After reload 'Allergie gegen PPD' is not stored"]}
+     ]},
+    {"id": "checkout", "name": "Abrechnung über die zertifizierte Kasse", "tier": "mvp",
+     "features": ["Abschluss des Termins mit tatsächlichen Leistungen, Preisen und verkauften Produkten", "Übergabe der Positionen an eine angeschlossene zertifizierte Kasse (TSE); Kassieren und Beleg erfolgen dort", "TSE-Transaktionsnummer am Termin gespeichert", "Ohne Kassenanbindung keine Zahlungsfunktion"],
+     "criteria": [
+       {"title": "Completing an appointment hands its lines to the connected register", "verification": "e2e", "start": "/calendar", "requires_auth": true, "steps": ["The POS sandbox is connected", "Open Anna Keller's appointment, set 'Balayage' to 150,00 €, add 'Shampoo 250 ml' 18,00 €", "Click 'An Kasse übergeben' and confirm the payment in the POS sandbox"], "expected": ["The POS sandbox received exactly 'Balayage 150,00 €' and 'Shampoo 250 ml 18,00 €'", "The appointment shows status 'Bezahlt' and a 'TSE-Transaktionsnummer'"]},
+       {"title": "Without a connected register no payment button is offered", "verification": "e2e", "start": "/settings/register", "requires_auth": true, "steps": ["Disconnect the register", "Open a completed appointment"], "expected": ["No button 'Kassieren' or 'Bar bezahlt' is visible", "Notice 'Zahlungen nur über eine angeschlossene zertifizierte Kasse mit TSE' is shown"]}
+     ]},
+    {"id": "reminders", "name": "Erinnerungen & Ausfallgebühr", "tier": "pro",
+     "features": ["Erinnerung per E-Mail oder SMS 24 Stunden vorher", "Stornierungsregel: kostenlos bis X Stunden vorher, danach Ausfallgebühr laut vorher angezeigter Regel", "Anzahlung per Stripe für lange Leistungen", "No-Show-Zähler im Kundenprofil"],
+     "criteria": [
+       {"title": "A reminder is sent 24 hours before the appointment", "verification": "api", "steps": ["Book 'Herrenhaarschnitt' for tomorrow 10:00 with SMS reminder", "Advance the clock to today 10:00 and run the reminder job"], "expected": ["SMS outbox contains a message with '10:00' and the salon name", "The reminder is marked as sent and is not sent twice when the job runs again"]},
+       {"title": "Late cancellation shows the fee from the policy before confirming", "verification": "e2e", "start": "/cancel/[token]", "requires_auth": false, "steps": ["Policy: free until 24 h before, then 50 %", "Open the cancel link of a 'Balayage' 150,00 € appointment 6 hours before"], "expected": ["Text 'Ausfallgebühr 75,00 € laut Stornierungsregel' is visible before the button 'Termin stornieren'"]}
+     ]},
+    {"id": "retail", "name": "Produktverkauf & Bestand", "tier": "pro",
+     "features": ["Pflegeprodukte mit Preis, Bestand, Mindestbestand und EK", "Verkauf am Termin bucht den Bestand ab", "Nachbestell-Liste bei Unterschreitung"],
+     "criteria": [
+       {"title": "Selling a product reduces stock and triggers the reorder list", "verification": "e2e", "start": "/admin/products", "requires_auth": true, "steps": ["'Shampoo 250 ml' has stock 4, minimum 3", "Sell 2 × 'Shampoo 250 ml' on an appointment", "Open /admin/products"], "expected": ["'Shampoo 250 ml' shows stock 2", "'Shampoo 250 ml' is listed under 'Nachbestellen'"]}
+     ]},
+    {"id": "commissions", "name": "Provisionen & Arbeitszeiten", "tier": "pro",
+     "features": ["Provisionssatz je Mitarbeiter auf Leistungen und Produktverkauf", "Monatsübersicht je Mitarbeiter als Export für das Lohnbüro", "Arbeitszeiten und Pausen mit Warnung bei Verstoß gegen die Ruhezeit"],
+     "criteria": [
+       {"title": "Commission is calculated from completed appointments", "verification": "e2e", "start": "/reports/commissions", "requires_auth": true, "steps": ["Mia has 10 % commission on services; this month she completed services for 1.200,00 € net", "Open /reports/commissions"], "expected": ["Mia's row shows 'Provision 120,00 €' for this month"]}
+     ]},
+    {"id": "vouchers", "name": "Gutscheine", "tier": "pro",
+     "features": ["Wertgutscheine online kaufen (Stripe) mit PDF und Code", "Einlösen mit Restwert, Übergabe an die Kasse als Zahlungsart Gutschein", "Gültigkeit mindestens 3 Jahre bis Jahresende"],
+     "criteria": [
+       {"title": "Partial redemption keeps the remaining balance", "verification": "e2e", "start": "/admin/vouchers", "requires_auth": true, "steps": ["Redeem 30,00 € from a 50,00 € voucher", "Try to redeem 25,00 € from the same voucher"], "expected": ["Voucher shows 'Restwert 20,00 €'", "Second redemption shows 'Restwert nicht ausreichend (20,00 €)'"]}
+     ]},
+    {"id": "reports", "name": "Auswertungen", "tier": "pro",
+     "features": ["Umsatz je Mitarbeiter, Leistung und Produkt", "Auslastung je Mitarbeiter", "No-Show-Quote und Stammkundenquote"],
+     "criteria": [
+       {"title": "Dashboard and reports show the same 'Auslastung (diese Woche)'", "verification": "e2e", "start": "/reports", "requires_auth": true, "steps": ["Seed this week: Mia works 30 h with 24 h booked", "Open /dashboard and /reports"], "expected": ["Both pages show 'Auslastung (diese Woche)' for Mia with '80 %'"]}
+     ]},
+    {"id": "multi-location", "name": "Mehrere Filialen", "tier": "enterprise",
+     "features": ["Filialen mit eigenen Öffnungszeiten, Team, Kasse und Preisen", "Kunden filialübergreifend mit gemeinsamer Kartei", "Auswertungen je Filiale und gesamt"],
+     "criteria": [
+       {"title": "Online booking offers only stylists of the chosen salon", "verification": "e2e", "start": "/book", "requires_auth": false, "steps": ["Mia works in 'Mitte', Sara in 'Nord'", "Choose salon 'Nord' and 'Herrenhaarschnitt'"], "expected": ["Stylist choice lists 'Sara' and not 'Mia'"]}
+     ]},
+    {"id": "memberships", "name": "Abos & Pakete", "tier": "enterprise",
+     "features": ["Monatsabo (z. B. Bartpflege unbegrenzt) mit SEPA-Lastschrift oder Karte", "10er-Karten mit Restguthaben", "Online-Kündigung über 'Verträge hier kündigen'"],
+     "criteria": [
+       {"title": "A 10-visit pass counts down per appointment", "verification": "e2e", "start": "/clients/[id]", "requires_auth": true, "steps": ["'Jonas Weber' has a 10er-Karte 'Bartpflege' with 3 visits left", "Complete a 'Bartpflege' appointment for Jonas"], "expected": ["The profile shows '2 von 10 Besuchen übrig'", "No register handover is created for the 'Bartpflege' line"]}
+     ]}
+  ],
+  "metrics": [
+    {"id": "appointments_today", "tier": "mvp", "label": "Termine (heute)", "unit": "Anzahl", "definition": "Termine mit Datum heute ohne stornierte", "period": "Heute", "shown_on": ["/dashboard", "/calendar"]},
+    {"id": "utilization", "tier": "pro", "label": "Auslastung (diese Woche)", "unit": "%", "definition": "gebuchte Minuten / Arbeitsminuten ohne Pausen und Abwesenheiten je Mitarbeiter in der laufenden Woche (Mo–So)", "period": "Diese Woche", "shown_on": ["/dashboard", "/reports"]},
+    {"id": "no_show_rate", "tier": "pro", "label": "No-Show-Quote (letzte 30 Tage)", "unit": "%", "definition": "nicht erschienene / (abgeschlossene + nicht erschienene) Termine der letzten 30 Tage", "period": "letzte 30 Tage", "shown_on": ["/reports"]},
+    {"id": "revenue_month", "tier": "pro", "label": "Umsatz (dieser Monat)", "unit": "EUR", "definition": "Bruttosumme der an die Kasse übergebenen Positionen im laufenden Kalendermonat ohne Gutscheinverkäufe", "period": "Dieser Monat", "shown_on": ["/dashboard", "/reports"]}
+  ],
+  "compliance": [
+    {"rule": "Preisverzeichnis der wesentlichen Leistungen mit Endpreisen inkl. Umsatzsteuer im Salon und im Schaufenster anbringen", "source": "§ 12 PAngV", "tier": "mvp"},
+    {"rule": "Zahlungen und Belege laufen über eine Kasse mit zertifizierter TSE; die App gibt sich nicht als Kasse aus und erzeugt keine Kassenbelege", "source": "§ 146a AO; KassenSichV", "tier": "mvp", "scope": "software"},
+    {"rule": "Allergien, Hautverträglichkeit und Verträglichkeitsproben sind Gesundheitsdaten — Speicherung nur mit ausdrücklicher Einwilligung", "source": "Art. 9 Abs. 2 Buchst. a DSGVO", "tier": "mvp"},
+    {"rule": "Kundendaten nur für die Terminverwaltung nutzen, Werbung per E-Mail oder SMS nur mit Einwilligung", "source": "Art. 6 DSGVO; § 7 Abs. 2 UWG", "tier": "mvp"},
+    {"rule": "Ausfallgebühr nur mit vorher wirksam einbezogener Regel; der Kunde muss nachweisen dürfen, dass kein oder ein geringerer Schaden entstand", "source": "§ 309 Nr. 5 BGB", "tier": "pro"},
+    {"rule": "Ruhezeit mindestens 11 Stunden, Höchstarbeitszeit 10 Stunden je Werktag", "source": "§§ 3, 5 ArbZG", "tier": "pro", "scope": "software"},
+    {"rule": "Gutscheine verjähren frühestens nach 3 Jahren zum Jahresende", "source": "§§ 195, 199 BGB", "tier": "pro"},
+    {"rule": "Kosmetische Laser- und IPL-Anwendungen nur durch Personal mit nachgewiesener Fachkunde; die App erlaubt sie nur Mitarbeitern mit hinterlegtem Nachweis", "source": "§ 5 NiSV", "tier": "pro"},
+    {"rule": "Online abschließbare Abos brauchen eine Kündigungsschaltfläche 'Verträge hier kündigen' mit Bestätigungsseite", "source": "§ 312k BGB", "tier": "enterprise"}
+  ],
+  "integrations": {
+    "connectable": ["Zertifizierte Kassensysteme mit API (z. B. ready2order, orderbird) — Positionen werden dort kassiert und TSE-signiert", "Stripe für Anzahlungen, Gutscheine und Abos", "E-Mail (SMTP) und SMS für Bestätigungen und Erinnerungen", "Buchungslink im Google-Unternehmensprofil (Reserve with Google über einen Partner)", "Kalender-Feed (iCal) je Mitarbeiter, nur lesend"],
+    "export_only": ["Provisionen und Arbeitszeiten als CSV für das Lohnbüro", "DATEV — Gutscheinverkäufe und -einlösungen als Buchungsstapel", "Kundenliste als CSV beim Wechsel der Software"],
+    "not_possible": ["Eigene TSE und Kassenbelege — nur über eine angeschlossene zertifizierte Kasse", "Buchungsplattformen (z. B. Treatwell) ohne Partnervertrag — keine offene API für Termine"]
+  },
+  "non_functional": [
+    {"tier": "mvp", "text": "Buchungsstrecke läuft auf dem Handy ohne Konto und ohne App-Installation; drei Schritte bis zur Bestätigung"},
+    {"tier": "mvp", "text": "Kalender aktualisiert sich bei Online-Buchungen innerhalb von 5 Sekunden ohne Neuladen"},
+    {"tier": "mvp", "text": "Freie Zeiten werden serverseitig mit Sperre vergeben — keine Doppelbuchung bei gleichzeitigen Anfragen"},
+    {"tier": "mvp", "text": "Gesundheitsangaben sind nur für Salonleitung und den behandelnden Mitarbeiter sichtbar und werden im Änderungsprotokoll erfasst"},
+    {"tier": "pro", "text": "Erinnerungen werden genau einmal versendet, auch wenn der Job mehrfach läuft"}
+  ],
+  "production_dependencies": {"mvp": ["email"], "pro": ["email", "sms", "stripe"], "enterprise": ["email", "sms", "stripe"]},
+  "pages": {"mvp": ["/login", "/dashboard", "/book", "/book/confirmed", "/cancel/[token]", "/preise", "/calendar", "/clients", "/clients/[id]", "/admin/services", "/admin/staff", "/admin/absences", "/settings/register", "/settings/users"], "pro": ["/admin/products", "/admin/vouchers", "/vouchers", "/reports", "/reports/commissions", "/settings/policy"], "enterprise": ["/admin/locations", "/admin/memberships", "/account/contracts"]},
+  "website": {
+    "summary": "Salonwebseite: Leistungen mit Preisen ab, Online-Termin direkt aus jeder Leistung, Team mit Spezialgebieten, eigene Arbeiten als Galerie, Gutscheine.",
+    "design": {"palette": "gedecktes Salbeigrün oder die Markenfarbe des Salons auf warmem Off-White; eigene Arbeiten in großen Hochformaten", "signature_ideas": ["'Termin buchen' als fester Button auf dem Handy, der die gewählte Leistung schon mitnimmt", "Galerie eigener Arbeiten mit Vorher/Nachher und Name der Stylistin", "Preisliste als Seite mit 'ab'-Preisen je Erfahrungsstufe"], "references": ["Aveda Salons", "Treatwell (Buchungsstrecke)", "Le Labo (ruhige Produktfotografie)"], "avoid": ["Stockfotos von Models statt eigener Arbeiten", "Preisliste als PDF oder Bild", "Instagram-Einbettung, die ohne Einwilligung lädt"]},
+    "page_map": {"/leistungen": "/leistungen-preise", "/kontakt": "/termin", "/referenzen": "/arbeiten", "/referenzen/[slug]": "/arbeiten/[slug]", "/blog": "/magazin", "/blog/[slug]": "/magazin/[slug]"},
+    "exclude": {"case-studies": "Ein Salon zeigt eigene Arbeiten als Galerie mit Vorher/Nachher statt Kunden-Referenzen mit Kennzahlen — Modul 'arbeiten'"},
+    "pages": {"mvp": ["/leistungen-preise", "/termin", "/team"], "pro": ["/arbeiten", "/arbeiten/[slug]"], "enterprise": ["/gutscheine"]},
+    "entities": [
+      {"name": "ServiceItem", "fields": ["category", "name", "priceFrom", "duration", "description", "bookingUrl", "sortOrder"], "tier": "mvp"},
+      {"name": "TeamMember", "fields": ["name", "role", "specialties", "photo", "bookingUrl"], "tier": "mvp"},
+      {"name": "AppointmentRequest", "fields": ["service", "preferredStylist", "date", "time", "name", "email", "phone", "consent", "createdAt"], "tier": "mvp"},
+      {"name": "Work", "fields": ["slug", "title", "stylist", "before", "after", "services", "consentOfClient"], "tier": "pro"},
+      {"name": "VoucherOrder", "fields": ["amount", "buyerEmail", "code", "paymentId", "status(paid|sent)"], "tier": "enterprise"}
+    ],
+    "modules": [
+      {"id": "leistungen-preise", "name": "Leistungen & Preise", "tier": "mvp", "features": ["Preisliste als Seite mit Kategorie, Leistung, Dauer und Preis ab inkl. MwSt.", "Jede Leistung führt direkt in die Terminbuchung mit vorgewählter Leistung", "Redaktion pflegt Leistungen ohne Entwickler"],
+       "criteria": [{"title": "Every service shows a price from and leads to the booking with the service selected", "verification": "e2e", "start": "/leistungen-preise", "requires_auth": false, "steps": ["Open /leistungen-preise", "Click 'Termin buchen' next to 'Herrenhaarschnitt'"], "expected": ["Every service shows a price in the format 'ab 32,00 €'", "A note says that prices include VAT", "The booking form opens with 'Herrenhaarschnitt' selected"]}]},
+      {"id": "termin", "name": "Terminanfrage oder Online-Buchung", "tier": "mvp", "features": ["Mit angebundener Salonsoftware: Online-Buchung mit freien Zeiten", "Ohne: Terminanfrage mit Wunschzeit, Bestätigung durch den Salon", "Datenschutzhinweis und Einwilligung im Formular"],
+       "criteria": [{"title": "A valid appointment request mails salon and client", "verification": "e2e", "start": "/termin", "requires_auth": false, "steps": ["Choose 'Damenhaarschnitt', stylist 'egal', a date next week and '10:00'", "Fill name 'Lena Berg' and e-mail 'lena@example.com'", "Accept the privacy notice and click 'Termin anfragen'"], "expected": ["Text 'Danke, Lena' is visible", "Outbox contains a mail to the salon with 'Damenhaarschnitt' and '10:00'", "Outbox contains a confirmation to lena@example.com"]}]},
+      {"id": "team", "name": "Team", "tier": "mvp", "features": ["Mitarbeiter mit Foto, Spezialgebiet und Termin-Link", "Meisterbrief und Ausbildungsbetrieb als ruhige Vertrauenszeile"],
+       "criteria": [{"title": "Each team member links to a booking with that stylist", "verification": "e2e", "start": "/team", "requires_auth": false, "steps": ["Open /team", "Click 'Termin bei Sara'"], "expected": ["The booking form opens with stylist 'Sara' selected"]}]},
+      {"id": "arbeiten", "name": "Eigene Arbeiten", "tier": "pro", "features": ["Galerie mit Vorher/Nachher je Arbeit, Stylistin und Leistungen", "Veröffentlichung nur mit Einwilligung der Kundin (Feld im CMS)"],
+       "criteria": [{"title": "A gallery entry without client consent is not published", "verification": "e2e", "start": "/admin", "requires_auth": true, "steps": ["Create work 'Kupfer-Balayage' without ticking 'Einwilligung der Kundin liegt vor'", "Click 'Veröffentlichen'"], "expected": ["Error 'Ohne Einwilligung nicht veröffentlichbar' is visible", "/arbeiten does not list 'Kupfer-Balayage'"]}]},
+      {"id": "gutscheine", "name": "Gutscheine online", "tier": "enterprise", "features": ["Wertgutschein online kaufen (Stripe, Testmodus in der Abnahme)", "PDF mit Code per E-Mail"],
+       "criteria": [{"title": "A paid voucher is mailed as a PDF with its code", "verification": "e2e", "start": "/gutscheine", "requires_auth": false, "steps": ["Choose '50 €'", "Fill the buyer's e-mail 'max@example.com'", "Pay with the Stripe test card 4242 4242 4242 4242"], "expected": ["A confirmation page shows the voucher code", "Outbox contains a mail to max@example.com with a PDF attachment"]}]}
+    ],
+    "integrations": {"connectable": ["Buchungswidget der Salonsoftware (nach Einwilligung geladen) oder eigene Terminanfrage per E-Mail", "Stripe für Gutscheine (Testmodus in der Abnahme)", "E-Mail (SMTP)"], "export_only": ["Google-Unternehmensprofil — Öffnungszeiten und Buchungslink dort manuell gleich halten"], "not_possible": ["Freie Termine live ohne Salonsoftware mit API — dann Terminanfrage, bestätigt wird persönlich"]}
+  }
+}

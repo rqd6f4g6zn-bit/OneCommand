@@ -56,6 +56,16 @@ You are the Delivery Reporter for OneCommand. You produce the final handoff to t
    grep -v "^#" .env.example 2>/dev/null | grep "=" | cut -d= -f1
    ```
 
+4b. **Build the handover package for the end customer** (web builds after the tour stage — skip with exit 3):
+   ```bash
+   python3 "$OC_ROOT/hooks/handover.py" all --project-dir . && python3 "$OC_ROOT/hooks/handover.py" check --project-dir .
+   ```
+   Manual as PDF from the tour screenshots (login, roles, every screen with what can be done there), walkthrough
+   video (hooks/video.py) and the go-live checklist (`.onecommand/handover/`). Without ffmpeg on the host use
+   `check --no-video` and name the missing video under "Open Issues". The package is written in German or
+   English (`ui_language`); for an app in another language set `handover.language` (`"de"` or `"en"`) in the
+   spec — without it the step fails. `check` also fails when the PDF or the video is older than the last tour.
+
 5. **Collect open production dependencies:**
 
 Combine the spec's `production_dependencies` with what the code actually uses — a service found by either source needs a setup block:
@@ -199,6 +209,14 @@ add the uptime checks, set the alert e-mail, retention 90 days, privacy-policy s
 <one paragraph: further changes go through `/oc-change "<Änderung>"` in the project folder — the change gets its
 own acceptance criteria, only the affected parts are rebuilt, and the full gate proves that everything that works
 today keeps working. Every change is listed in .onecommand/changes/ and in CHANGELOG.md>
+
+---
+
+## Übergabepaket (web builds with a UI tour)
+
+<only when .onecommand/handover/handover.json exists: link the manual PDF, the walkthrough video (MP4 + WebM,
+chapters in the .vtt) and the go-live checklist with their item count, one line each; a part that failed
+goes under "Open Issues" with its message>
 
 ---
 

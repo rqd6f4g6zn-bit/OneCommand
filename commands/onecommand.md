@@ -221,7 +221,7 @@ Exit 1 → fix the spec (restore facts and sources, CRM, redirects; replace demo
 **Spec runner.** The spec work runs in one subagent, so the long spec-analyzer, blueprint and stack
 instructions never enter this conversation. Dispatch a `general-purpose` subagent with `model: "opus"`
 (spec analysis is Opus work, see the model strategy) and this task:
-> `You are the OneCommand spec runner. OC_ROOT=<path>. PROJECT_DIR=<path>. PLATFORM=<custom|wordpress|unset>. Project prompt: """<$ARGUMENTS>""". Load each of these once with python3 "$OC_ROOT/hooks/skill-catalog.py" --project-dir "$PROJECT_DIR" read <skill> --phase 1 and apply it: spec-analyzer, domain-blueprints, stack-detector. Write .onecommand-spec.json, confirm the stack, then run the spec gates — python3 "$OC_ROOT/hooks/acceptance-report.py" validate --spec .onecommand-spec.json, and the same with blueprint.py check, api-contract.py validate, ui-tour.py validate, perf-gate.py validate and monitoring-check.py validate (exit 3 on a web build = section missing, add it) — and fix the spec until each exits 0 (max 3 rounds each). Do not ask questions — decide and document; a conflict between existing code and the spec goes into your summary undecided. Return at most 6 lines: project_name, app_type, build targets, blueprint tier + module count, criteria (must), stack + deploy target, open conflicts, ending with: PHASE_RESULT {"phase": 1, "status": "ok|warn|fail", "summary": "<one line>"}`
+> `You are the OneCommand spec runner. OC_ROOT=<path>. PROJECT_DIR=<path>. PLATFORM=<custom|wordpress|unset>. Project prompt: """<$ARGUMENTS>""". Load each of these once with python3 "$OC_ROOT/hooks/skill-catalog.py" --project-dir "$PROJECT_DIR" read <skill> --phase 1 and apply it: spec-analyzer, domain-blueprints, stack-detector. Write .onecommand-spec.json, confirm the stack, then run the spec gates — python3 "$OC_ROOT/hooks/acceptance-report.py" validate --spec .onecommand-spec.json, and the same with blueprint.py check, api-contract.py validate, ui-tour.py validate, perf-gate.py validate, monitoring-check.py validate and i18n-check.py validate (exit 3 from perf-gate/monitoring-check on a web build = section missing, add it) — and fix the spec until each exits 0 (max 3 rounds each). Do not ask questions — decide and document; a conflict between existing code and the spec goes into your summary undecided. Return at most 6 lines: project_name, app_type, build targets, blueprint tier + module count, criteria (must), stack + deploy target, open conflicts, ending with: PHASE_RESULT {"phase": 1, "status": "ok|warn|fail", "summary": "<one line>"}`
 
 The spec MUST contain `acceptance_criteria` — the definition of done that Phase 4 verifies with real browser tests.
 For known system types (CRM, shop, booking, helpdesk, project management, invoicing, websites …) spec-analyzer starts from a **domain blueprint** (`domain-blueprints` skill): a short prompt gets the complete professional feature set of its tier (mvp / pro / enterprise — "höchstes Niveau" selects enterprise).
@@ -265,10 +265,11 @@ python3 "$OC_ROOT/hooks/api-contract.py" validate --spec .onecommand-spec.json
 python3 "$OC_ROOT/hooks/ui-tour.py" validate --spec .onecommand-spec.json
 python3 "$OC_ROOT/hooks/perf-gate.py" validate --spec .onecommand-spec.json
 python3 "$OC_ROOT/hooks/monitoring-check.py" validate --spec .onecommand-spec.json
+python3 "$OC_ROOT/hooks/i18n-check.py" validate --spec .onecommand-spec.json
 ```
-Exit 1 → the spec runner completes `api_contract`, `metrics`, `pages`, `demo`, `performance_budget` and
-`monitoring` (see spec-analyzer); validate again. Exit 3 from perf-gate or monitoring-check on a web build means
-the section is missing: spec-analyzer adds it ("Performance budget and error monitoring").
+Exit 1 → the spec runner completes `api_contract`, `metrics`, `pages`, `demo`, `performance_budget`,
+`monitoring` and `locales` (see spec-analyzer); validate again. Exit 3 from perf-gate or monitoring-check on a web
+build means the section is missing: spec-analyzer adds it ("Performance budget and error monitoring").
 
 Verify `.onecommand-spec.json` was created:
 ```bash
@@ -444,6 +445,7 @@ Do not display interim healer details to the user — just show:
 ```bash
 python3 -c "import json; r=json.load(open('.onecommand/gate/result.json')); a=r.get('acceptance') or {}; print('GATE', 'PASSED' if r['passed'] else 'FAILED', '| must', a.get('blocking_passed','-'), '/', a.get('blocking','-'))"
 python3 "$OC_ROOT/hooks/ui-tour.py" review-status --project-dir "$PROJECT_DIR"
+python3 "$OC_ROOT/hooks/i18n-check.py" review-status --project-dir "$PROJECT_DIR" --spec .onecommand-spec.json  # exit 3 = single language
 ```
 A gate that passed with an incomplete screenshot review is not done.
 
@@ -533,7 +535,7 @@ Report (1 line): "🧠 Brain updated: [N] builds in memory, [N] patterns learned
 ## Phase 8: DELIVERY
 > "📦 **Phase 8/8 — Preparing delivery...**"
 
-Dispatch a phase runner for the `delivery-reporter` skill (phase 8, with the `for-phase 8` list). Its status badges come from `.onecommand/gate/result.json` and the acceptance matrix from `.onecommand/gate/acceptance.md` — a build whose gate failed is reported as NOT VERIFIED, never as complete.
+Dispatch a phase runner for the `delivery-reporter` skill (phase 8, with the `for-phase 8` list). It also builds the customer's handover package: `hooks/handover.py all` — manual PDF, walkthrough video, go-live checklist. Its status badges come from `.onecommand/gate/result.json` and the acceptance matrix from `.onecommand/gate/acceptance.md` — a build whose gate failed is reported as NOT VERIFIED, never as complete.
 
 **Going live (`/oc-ship`).** Deploying is outward-facing: never deploy on your own initiative. Only when the
 user's prompt asked for it ("… und stell es online", "deploy to Vercel") and the gate passed, run

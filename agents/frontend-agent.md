@@ -153,6 +153,24 @@ components/
 │   └── [feature-specific components]
 ```
 
+## Step 6b: Languages (only when the spec has `locales`)
+
+The gate checks this (`hooks/i18n-check.py`: step `i18n` in stage static, `i18n-live` in stage tour):
+- Every UI text lives in one catalog per language (`messages/<locale>.json`, next-intl) — no text typed into
+  JSX or into `placeholder`/`title`/`alt`/`aria-label`. Fixed text that must stay (legal register entry)
+  gets `// i18n-ignore` on the line above. Every key exists in every language, with the same `{placeholders}`;
+  a value copied from the default language counts as untranslated (names: `locales.same_ok`).
+- Routing `prefix`: the default language without prefix (unless `prefix_default`), others below `/<locale>/`,
+  translated slugs from `locales.paths`. `<html lang>` is the page's language.
+- Every page has `<link rel="alternate" hreflang>` for every language plus `x-default`, as absolute URLs on
+  the site's own host — built from `SITE_URL`, never a hard-coded domain (Next.js `alternates.languages` in
+  `generateMetadata`). Use the full tag where the spec has one (`en-GB` is not `en`).
+- A language switch in the header (mobile too): one link per language with `hreflang="<locale>"`, the
+  language named in itself ("Deutsch", "English"), leading to **the same page** in that language. With
+  routing `cookie` a `<button data-locale="<locale>">` that sets the cookie and reloads. The gate clicks the
+  switch on the first page and fails when `<html lang>` does not change afterwards.
+- Dates, numbers and currencies via `Intl` with the active locale; title and meta description per language.
+
 ## Step 7: Generate API client
 
 The shapes are not yours to invent. The orchestrator generated `api_contract.types_file` (e.g.
