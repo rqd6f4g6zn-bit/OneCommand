@@ -2,6 +2,33 @@
 
 All notable changes to OneCommand. Versions follow `.claude-plugin/plugin.json`.
 
+## [Unreleased] — quality and reliability
+
+No new features: the same builds, checked harder and reported honestly.
+
+### Added
+- **Hollow tests no longer pass.** `hooks/test-quality.py` (gate steps `test-quality` and `mutation`): every
+  acceptance test must perform its criterion's steps and assert the texts and status codes the criterion quotes;
+  then the gate changes a few of those texts in the app's source and the matching tests must turn red. Found by an
+  experiment: a suite that only opened pages passed the gate 3/3 with a broken feature.
+- **Working method for every agent.** New bundled skill `craft` with role guides (`craft/spec`, `craft/design`,
+  `craft/tests`, `craft/healing`), each with one bad and one good example.
+- **Independent design review.** `hooks/design-review.py`: a fresh reviewer that sees only the brief and the
+  screenshots scores a 10-item rubric; the script computes the verdict.
+- **Honest ending.** `checkpoint.py verdict` prints "Build Complete · verified" only for a verified build, otherwise
+  "NOT VERIFIED" with the reason. Phases 4 and 6 take their status from the gate.
+- **Safe resume.** Build state is also kept per project, so a second build no longer wipes the first one's resume
+  point; files of an interrupted phase are listed for checking instead of being skipped.
+- **Benchmark repeatability.** `bench/run.py run --repeat N`, a quality score that separates green builds.
+- **Pinned toolchain.** `hooks/stack-versions.json` replaces `@latest`; Node 24 image; `shadcn` instead of the
+  retired `shadcn-ui`; the development database listens on localhost only.
+- **German quick start** (`docs/SCHNELLSTART.md`) and a troubleshooting table in the README.
+
+### Changed
+- Gate messages name the real cause: missing install is reported at once (no more "database not ready" retries),
+  a browser revision mismatch is fixed automatically, and `errors.txt` starts with "WAS IST PASSIERT".
+- The prompt is written to a file and read with `--prompt-file`; apostrophes and quotes no longer break commands.
+
 ## [1.16.0] — 2026-10-12
 
 Updates arrive without anyone remembering them.
