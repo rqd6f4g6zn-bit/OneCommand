@@ -143,9 +143,9 @@
     {"tier": "enterprise", "text": "Visuelle Abnahme: jede Seite einzeln im Screenshot-Review des UI-Rundgangs freigegeben"}
   ],
   "performance_budget": {
-    "mvp": {"lcp_ms": 2500, "cls": 0.1, "page_kb": 1500},
-    "pro": {"lcp_ms": 2500, "cls": 0.1, "page_kb": 1500},
-    "enterprise": {"lcp_ms": 2000, "cls": 0.05, "page_kb": 1200}
+    "mvp": {"lcp_ms": 2500, "cls": 0.1, "page_kb": 1500, "mobile": {"lcp_ms": 3000, "fcp_ms": 2000, "cls": 0.1, "tbt_ms": 300, "js_kb": 300, "css_kb": 100, "font_kb": 200, "image_kb": 1000, "page_kb": 1800, "requests": 70}},
+    "pro": {"lcp_ms": 2500, "cls": 0.1, "page_kb": 1500, "mobile": {"lcp_ms": 3000, "fcp_ms": 2000, "cls": 0.1, "tbt_ms": 300, "js_kb": 300, "css_kb": 100, "font_kb": 200, "image_kb": 1000, "page_kb": 1800, "requests": 70}, "lighthouse": {"performance": 80, "accessibility": 95, "best-practices": 95, "seo": 95}},
+    "enterprise": {"lcp_ms": 2000, "cls": 0.05, "page_kb": 1200, "mobile": {"lcp_ms": 2400, "fcp_ms": 1600, "cls": 0.05, "tbt_ms": 240, "js_kb": 240, "css_kb": 80, "font_kb": 160, "image_kb": 800, "page_kb": 1440, "requests": 56}, "lighthouse": {"performance": 90, "accessibility": 95, "best-practices": 95, "seo": 100}}
   },
   "media": {
     "pro": [{"name": "hero", "purpose": "hero loop on /", "muted": true, "max_seconds": 12, "max_kb": 4000, "source": "footage | images | motion-graphics"}],

@@ -182,8 +182,11 @@ The user's raw project prompt (passed as $ARGUMENTS or from context).
    ```bash
    python3 "$OC_ROOT/hooks/api-contract.py" validate --spec .onecommand-spec.json
    python3 "$OC_ROOT/hooks/ui-tour.py" validate --spec .onecommand-spec.json
+   python3 "$OC_ROOT/hooks/perf-gate.py" validate --spec .onecommand-spec.json        # performance_budget
+   python3 "$OC_ROOT/hooks/monitoring-check.py" validate --spec .onecommand-spec.json  # monitoring
    ```
-   Exit 1 → fix every `✗` line.
+   Exit 1 → fix every `✗` line. Exit 3 from the last two means the section is missing — every web build gets
+   both (see "Performance budget and error monitoring").
 
 5b. **Validate the acceptance criteria** — the build must not start with an untestable spec (always run `python3 "$OC_ROOT/hooks/blueprint.py" check --spec .onecommand-spec.json`: with a blueprint it fails when a module or criterion was dropped, without one when the domain brief is missing or thin):
    ```bash
@@ -266,8 +269,8 @@ the `voice-agent` skill). Every intent and the handover need a test call in `voi
 For marketing and corporate websites (blueprint `website`; "Premium", "100k", "Agentur" select the
 enterprise tier) keep the draft's `performance_budget` and `media.videos`:
 
-- `performance_budget`: `{"lcp_ms": 2500, "cls": 0.1, "page_kb": 1500}` — the UI tour measures every page
-  on first visit (no cache, 10 Mbit/s, 40 ms) and fails on a violation. Videos have their own budget.
+- `performance_budget`: the blueprint's tier budget (desktop `lcp_ms`/`cls`/`page_kb` for the UI tour, `mobile`
+  and `lighthouse` for the phone visit) — see "Performance budget and error monitoring". Videos have their own budget.
 - `media.videos`: one entry per video (`name`, `purpose`, `muted`, `max_seconds`, `max_kb`, `source`,
   `brief`, `captions`). Fill `brief` from the prompt; `video-producer` cuts the footage the user provides in
   `media.raw_dir` (default `assets/raw`), or builds the video from images or motion graphics.
@@ -302,6 +305,49 @@ enterprise tier) keep the draft's `performance_budget` and `media.videos`:
 - Every demo fact also goes to `to_verify` (`domain_brief.to_verify` when the spec has a brief, otherwise a
   top-level `to_verify` list). `delivery-reporter` lists them under "Vor dem Livegang ersetzen";
   `demo-cleaner` checks that every invented fact in the code is listed here.
+
+## Performance budget and error monitoring
+
+Every web build (`build_targets` contain `web`, not a game) gets both sections, also when the prompt names neither.
+
+**`performance_budget`** — keep the blueprint's when it has one, otherwise print the default and copy it:
+
+```bash
+python3 "$OC_ROOT/hooks/perf-gate.py" defaults --tier pro --kind website   # kind: website (marketing, landing, corporate, WordPress) | app
+```
+
+```json
+"performance_budget": {
+  "lcp_ms": 2500, "cls": 0.1, "page_kb": 1500,
+  "mobile": {"lcp_ms": 3000, "fcp_ms": 2000, "cls": 0.1, "tbt_ms": 300, "js_kb": 300, "css_kb": 100,
+             "font_kb": 200, "image_kb": 1000, "page_kb": 1800, "requests": 70},
+  "lighthouse": {"performance": 80, "accessibility": 95, "best-practices": 95, "seo": 95}
+}
+```
+
+- `lcp_ms`, `cls`, `page_kb`: desktop, measured by the UI tour (10 Mbit/s, 40 ms).
+- `mobile`: the phone visit of `hooks/perf-gate.py` in the gate's `tour` stage — Lighthouse's mobile profile
+  (412×823, CPU 4× slower, 150 ms, 1.6 Mbit/s, no cache), every static page, public pages first, at most
+  `max_pages` (default 8). `pages` names them explicitly (concrete paths, no `[slug]`).
+- `lighthouse`: category minimums; the gate runs Lighthouse on the first three pages. Websites from tier pro,
+  apps only on enterprise. The project then needs `lighthouse` as a devDependency (acceptance-tester adds it).
+- A prompt with numbers ("Ladezeit unter 2 Sekunden", "PageSpeed 90+") overrides the defaults: LCP → `mobile.lcp_ms`,
+  PageSpeed → `lighthouse.performance`. Never loosen a default to make a build pass — the gate output names the fix.
+
+**`monitoring`** — every web build with its own backend (not WordPress, not a static export without server):
+
+```json
+"monitoring": {"provider": "glitchtip", "health_path": "/api/health", "uptime": ["/", "/api/health"],
+               "alert_email": "it@trattoria-luna.de"}
+```
+
+- `provider`: `glitchtip` (default — self-hosted on the customer's server: errors, uptime checks and e-mail
+  alerts in one service, data stays in the EU) or `sentry` when the prompt asks for Sentry (cloud — then
+  name it in the privacy policy).
+- `uptime`: the paths GlitchTip checks every minute — home page, health route, the most important page
+  (login, booking form, shop).
+- `alert_email`: from the prompt, otherwise invented and listed in `demo_facts`.
+- Wiring and verification: skill `error-monitoring` (Phase 3), `hooks/monitoring-check.py` in the gate.
 
 ## Game Project Support
 

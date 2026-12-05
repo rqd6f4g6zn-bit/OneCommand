@@ -32,6 +32,64 @@ is read again on every turn shrinks by two thirds (≈ 25k → 9k tokens). No ru
   agent and runner) for a scenario (`website`, `wordpress`, `web-app`), for any git ref; `--compare <ref>`
   shows the change, `--api` counts exactly with count_tokens.
 
+## [1.20.0] — 2026-12-05
+
+A built project can change without losing its proof.
+
+### Added
+- **`/oc-change "<change>"`** (`commands/oc-change.md`): evolves a project OneCommand built. The request becomes a
+  change record with a baseline, a spec patch is written (new behaviour → new criteria, changed behaviour → the
+  criterion under its id with a new revision, removals with a reason), only the affected parts are rebuilt by the
+  Phase 2/3 agents, tests are written for the new and changed criteria only, the full gate runs, and the change
+  ends with a version bump, a CHANGELOG entry, a section in the delivery report and its own git branch. It asks
+  first only for removals, destructive migrations and changes to roles or prices.
+- **`hooks/change.py plan|show|apply|check|finish|abandon|list`**: records in `.onecommand/changes/CHG-###.json`
+  (baseline: git commit, spec hash, acceptance verdicts, version), the spec before each change in
+  `.onecommand/spec-history/`. `apply` refuses an empty patch, a feature or fix without a criterion, colliding or
+  out-of-order ids, a changed `source` tag, removals without a reason and replacing `acceptance_criteria` or
+  `api_contract` wholesale, then re-runs the Phase 1 validators and restores the spec when one fails. `check`
+  requires a full gate run after the change and fails on a regression (a criterion that passed at the baseline
+  fails now), a new or changed criterion without a passing test, a silent test edit, or a migration that drops or
+  retypes data without a declared data plan.
+- `retired_criteria`: criteria removed by a change keep their text, reason and change id; `blueprint.py check`
+  accepts a retired blueprint criterion instead of reporting it as dropped.
+- test-agent `MODE=change`; the delivery report points to `/oc-change`; Codex orchestrator change mode; `/oc-doctor`
+  checks the command.
+
+## [1.19.0] — 2026-12-05
+
+Fast on phones, and errors after go-live reach the team.
+
+### Added
+- **Phone visit in the gate** (`hooks/perf-gate.py`, stage `tour`, step `perf`): every static page of the spec loaded
+  like Lighthouse's mobile profile — 412×823, CPU 4× slower, 150 ms, 1.6 Mbit/s, no cache, a fresh browser per page,
+  the demo login for pages behind it. Measures FCP, LCP (with the element), CLS, TBT, requests and bytes per type
+  and checks them against `performance_budget.mobile`. The UI tour's desktop check measured 10 Mbit/s without
+  CPU slowdown, where a 1 MB hero image and 600 KB of JavaScript still passed.
+- **Audits with fixes** (warnings): images more than twice the shown size, JPEG/PNG over 100 KB, a lazy-loaded LCP
+  image, text files without gzip/brotli, static files without a long cache, blocking scripts in `<head>`,
+  third-party hosts. `.onecommand/perf/report.md` lists them per page with the biggest files.
+- **Lighthouse scores** when `performance_budget.lighthouse` sets minimums (websites from tier pro, apps on
+  enterprise): Lighthouse runs on the first three pages with Playwright's Chromium; acceptance-tester adds
+  `lighthouse` as a devDependency. Checked against Lighthouse 13.7.
+- **`perf-gate.py defaults --tier --kind app|website`**: the budget spec-analyzer writes into every web spec. The
+  `website` blueprint carries it per tier. WordPress sites get the phone visit in `wp-gate.py` too.
+- **error-monitoring skill** (Phase 3, spec `monitoring`): the official Sentry SDK reporting to a self-hosted
+  GlitchTip (errors, uptime checks, e-mail alerts, data on the customer's server). Covers the Next.js wiring
+  (`instrumentation.ts`, `onRequestError`, client through a tunnel, no build telemetry), a `scrubEvent` that
+  removes cookies, auth headers, form bodies, e-mail addresses and IBANs, a health route with a token-protected
+  probe, `.env.example`, `deploy.sh` setting `SENTRY_RELEASE`, and `deploy/monitoring/` with GlitchTip's compose
+  file (secrets from `.env`) and a setup guide with uptime checks, alerts, retention and the privacy-policy sentence.
+- **`hooks/monitoring-check.py`**: `static` (gate step `monitoring`) checks the wiring; `probe` (stage `tour`)
+  starts the production build against a local stand-in for GlitchTip and requires the probe error, no event
+  for a wrong token, and no cookie or Authorization header in the event. Checked against `@sentry/node` 10.78.
+- Delivery report: "Performance (Handy)" with the page table and Lighthouse scores, "Monitoring" with the
+  go-live checklist.
+
+### Changed
+- `performance_budget` also takes `mobile`, `lighthouse`, `pages` and `max_pages`; the UI tour accepts them.
+- The gate's `tour` stage runs the phone visit even when the spec has no `demo` section.
+
 ## [1.18.0] — 2026-11-21
 
 Websites can show their product in 3D without getting slow.

@@ -322,6 +322,12 @@ chmod +x scripts/backup.sh
 set -e
 TARGET="${1:-all}"
 COMPOSE="${COMPOSE_FILE:-docker-compose.yml}"
+# Error reports are tagged with the deployed version (error-monitoring skill).
+export SENTRY_RELEASE="${SENTRY_RELEASE:-$(git rev-parse --short HEAD 2>/dev/null || date +%Y%m%d%H%M)}"
+export NEXT_PUBLIC_SENTRY_RELEASE="$SENTRY_RELEASE"
+# Exports do not reach `docker compose build`: pass the release as build args (NEXT_PUBLIC_* is inlined at build
+# time) — the compose services read SENTRY_RELEASE: ${SENTRY_RELEASE} for the runtime.
+RELEASE_ARGS=(--build-arg "SENTRY_RELEASE=$SENTRY_RELEASE" --build-arg "NEXT_PUBLIC_SENTRY_RELEASE=$SENTRY_RELEASE")
 
 deploy_db() {
   echo "→ DB migrations"
@@ -334,7 +340,7 @@ deploy_db() {
 
 deploy_backend() {
   echo "→ Backend"
-  docker compose -f "$COMPOSE" build api
+  docker compose -f "$COMPOSE" build "${RELEASE_ARGS[@]}" api
   deploy_db
   docker compose -f "$COMPOSE" up -d api
   docker compose -f "$COMPOSE" exec -T api curl -fsS http://localhost:3000/api/health || \
@@ -345,7 +351,7 @@ deploy_backend() {
 deploy_frontend() {
   echo "→ Frontend"
   if [ -f "docker-compose.yml" ] && grep -q "service.*nginx\|service.*web\|service.*frontend" "$COMPOSE"; then
-    docker compose -f "$COMPOSE" build web frontend nginx 2>/dev/null || true
+    docker compose -f "$COMPOSE" build "${RELEASE_ARGS[@]}" web frontend nginx 2>/dev/null || true
     docker compose -f "$COMPOSE" up -d web frontend nginx 2>/dev/null || true
   else
     npm run build
@@ -421,7 +427,9 @@ This project ships with a USC Profi-Standard ops setup:
 - Located at `/var/backups/$PROJECT/`
 
 ### Monitoring
-- Health endpoint: `/api/health`
+- Health endpoint: `/api/health` (spec `monitoring.health_path`; the `error-monitoring` skill wrote it in Phase 3)
+- Error reports and uptime checks: GlitchTip — `deploy/monitoring/README.md`
+- `deploy.sh` exports `SENTRY_RELEASE=$(git rev-parse --short HEAD)` before the build
 - Watchdog logs: `/var/log/$PROJECT-watchdog.log`
 - Backup logs: `/var/log/$PROJECT-backup.log`
 ````

@@ -205,6 +205,57 @@ python3 hooks/scene3d.py check --project-dir .               # every scene in me
 Games are a different build type (`game-engine-selector`, `threejs-builder`). The `web-3d` skill and
 `hooks/scene3d.py` are by Urban Holding UG.
 
+## Changing a Built Project
+
+A delivered project keeps changing: "Online-Zahlung dazu", "Farben wie im neuen Logo", "der Export rechnet
+falsch". `/oc-change "<change>"` in the project folder does not rebuild and does not patch by hand:
+
+1. **Plan** — the change becomes a patch to the spec: new behaviour gets new acceptance criteria, changed
+   behaviour changes its criterion (same id, new revision), removed behaviour needs a reason.
+2. **Build** — only the affected parts (frontend, backend, database migration, integrations), in the
+   project's own components and design; tests only for the new and changed criteria.
+3. **Prove** — the full gate runs, and `hooks/change.py check` fails when any criterion that passed before
+   the change fails now, when a new criterion has no passing test, or when a migration would drop data that
+   the change did not plan for.
+4. **Finish** — version bump, CHANGELOG entry, a section in the delivery report, its own git branch.
+
+```bash
+python3 hooks/change.py plan --request "Online-Zahlung mit Stripe" --kind feature
+python3 hooks/change.py apply      # after the spec patch is written
+python3 hooks/change.py check      # after the build and quality-gate.sh --stage all
+python3 hooks/change.py list       # every change with its status and version
+```
+
+## Fast on Phones
+
+Every web build gets a performance budget, and the gate measures it the way Google does: every page loaded
+on a phone (412×823, CPU four times slower, 150 ms, 1.6 Mbit/s, no cache). LCP, FCP, CLS, blocking time,
+JavaScript, CSS, fonts, images, total weight and requests must stay within `performance_budget.mobile`;
+Lighthouse scores within `performance_budget.lighthouse` (websites from tier pro). The report names the
+largest element, the biggest files and the fix for each problem: an image four times too large, a lazy hero
+image, a script that blocks the first paint, files without compression or cache headers, fonts from a
+third-party server.
+
+```bash
+python3 hooks/perf-gate.py defaults --tier pro --kind website   # the budget spec-analyzer writes
+python3 hooks/perf-gate.py run --project-dir .                  # phone visit → .onecommand/perf/report.md
+```
+
+## Error Monitoring
+
+Errors after go-live reach the team, not only the visitor. Every web build with a backend reports to a
+self-hosted [GlitchTip](https://glitchtip.com) (errors, uptime checks and e-mail alerts in one service, data on
+the customer's server) through the official Sentry SDK: the DSN only from the environment, no IP addresses,
+cookies or form data in the reports, a health route, and `deploy/monitoring/` with the compose file and a
+step-by-step setup. The gate proves it: it starts the production build against a local stand-in for
+GlitchTip, sends a test error through a token-protected probe and checks that it arrives without the
+visitor's cookie or login header.
+
+```bash
+python3 hooks/monitoring-check.py static --project-dir .   # wiring
+python3 hooks/monitoring-check.py probe --project-dir .    # test error through the production build
+```
+
 ## WordPress Websites
 
 Websites are built the way the customer wants. When the prompt does not say, OneCommand asks once: **custom
@@ -292,6 +343,7 @@ and without it the CLI stops waiting after 600 s. `bench/run.py` sets it.
 | Command | Description |
 |---------|-------------|
 | `/onecommand "<prompt>"` | Build a complete software system |
+| `/oc-change "<change>"` | Evolve a built project: own criteria for the change, only affected parts rebuilt, full gate, no regression |
 | `/onecommand-status` | Show current build phase progress |
 | `/oc-save` | Save build state so `/clear` is safe at any moment |
 | `/oc-resume` | Continue an interrupted build from the last phase |

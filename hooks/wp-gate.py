@@ -758,6 +758,10 @@ def cmd_gate(args: argparse.Namespace) -> int:
                 if args.stage in ("tour", "all"):
                     ok = gate.run("tour", [sys.executable, str(HOOKS / "ui-tour.py"), "run", "--project-dir", str(project),
                                            "--base-url", base, "--no-seed"], 1800) and ok
+                    if isinstance(spec.get("performance_budget"), dict):
+                        # The phone visit: Lighthouse's mobile profile against spec.performance_budget.mobile.
+                        ok = gate.run("perf", [sys.executable, str(HOOKS / "perf-gate.py"), "run", "--project-dir",
+                                               str(project), "--base-url", base], 1800) and ok
                 debug_log = site / "wp-content" / "debug.log"
                 if debug_log.exists():
                     fatal = [line for line in debug_log.read_text(errors="replace").splitlines()

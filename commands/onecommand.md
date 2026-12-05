@@ -213,7 +213,7 @@ Never ask when the prompt already says it ("WordPress", "Next.js", "eigener Code
 **Spec runner.** The spec work runs in one subagent, so the long spec-analyzer, blueprint and stack
 instructions never enter this conversation. Dispatch a `general-purpose` subagent with `model: "opus"`
 (spec analysis is Opus work, see the model strategy) and this task:
-> `You are the OneCommand spec runner. OC_ROOT=<path>. PROJECT_DIR=<path>. PLATFORM=<custom|wordpress|unset>. Project prompt: """<$ARGUMENTS>""". Load each of these once with python3 "$OC_ROOT/hooks/skill-catalog.py" --project-dir "$PROJECT_DIR" read <skill> --phase 1 and apply it: spec-analyzer, domain-blueprints, stack-detector. Write .onecommand-spec.json, confirm the stack, then run the spec gates — python3 "$OC_ROOT/hooks/acceptance-report.py" validate --spec .onecommand-spec.json, and the same with blueprint.py check, api-contract.py validate and ui-tour.py validate — and fix the spec until each exits 0 (max 3 rounds each). Do not ask questions — decide and document; a conflict between existing code and the spec goes into your summary undecided. Return at most 6 lines: project_name, app_type, build targets, blueprint tier + module count, criteria (must), stack + deploy target, open conflicts, ending with: PHASE_RESULT {"phase": 1, "status": "ok|warn|fail", "summary": "<one line>"}`
+> `You are the OneCommand spec runner. OC_ROOT=<path>. PROJECT_DIR=<path>. PLATFORM=<custom|wordpress|unset>. Project prompt: """<$ARGUMENTS>""". Load each of these once with python3 "$OC_ROOT/hooks/skill-catalog.py" --project-dir "$PROJECT_DIR" read <skill> --phase 1 and apply it: spec-analyzer, domain-blueprints, stack-detector. Write .onecommand-spec.json, confirm the stack, then run the spec gates — python3 "$OC_ROOT/hooks/acceptance-report.py" validate --spec .onecommand-spec.json, and the same with blueprint.py check, api-contract.py validate, ui-tour.py validate, perf-gate.py validate and monitoring-check.py validate (exit 3 on a web build = section missing, add it) — and fix the spec until each exits 0 (max 3 rounds each). Do not ask questions — decide and document; a conflict between existing code and the spec goes into your summary undecided. Return at most 6 lines: project_name, app_type, build targets, blueprint tier + module count, criteria (must), stack + deploy target, open conflicts, ending with: PHASE_RESULT {"phase": 1, "status": "ok|warn|fail", "summary": "<one line>"}`
 
 The spec MUST contain `acceptance_criteria` — the definition of done that Phase 4 verifies with real browser tests.
 For known system types (CRM, shop, booking, helpdesk, project management, invoicing, websites …) spec-analyzer starts from a **domain blueprint** (`domain-blueprints` skill): a short prompt gets the complete professional feature set of its tier (mvp / pro / enterprise — "höchstes Niveau" selects enterprise).
@@ -255,8 +255,12 @@ parallel and may only meet through the contract; the UI tour in Phase 4 logs in 
 ```bash
 python3 "$OC_ROOT/hooks/api-contract.py" validate --spec .onecommand-spec.json
 python3 "$OC_ROOT/hooks/ui-tour.py" validate --spec .onecommand-spec.json
+python3 "$OC_ROOT/hooks/perf-gate.py" validate --spec .onecommand-spec.json
+python3 "$OC_ROOT/hooks/monitoring-check.py" validate --spec .onecommand-spec.json
 ```
-Exit 1 → the spec runner completes `api_contract`, `metrics`, `pages` and `demo` (see spec-analyzer); validate again.
+Exit 1 → the spec runner completes `api_contract`, `metrics`, `pages`, `demo`, `performance_budget` and
+`monitoring` (see spec-analyzer); validate again. Exit 3 from perf-gate or monitoring-check on a web build means
+the section is missing: spec-analyzer adds it ("Performance budget and error monitoring").
 
 Verify `.onecommand-spec.json` was created:
 ```bash
@@ -379,6 +383,14 @@ The `live-integrations` skill reads `production_dependencies` from the spec and 
 
 Only generates what is listed in `production_dependencies` — no unused integrations.
 Every integration also implements the `ONECOMMAND_E2E=1` test mode (e-mail → local outbox, payments → test mode, credentials login next to OAuth), so Phase 4 can verify these flows end-to-end.
+
+### 3a': Error monitoring (in the 3a subagent, when the spec has `monitoring`)
+
+The same phase runner loads the `error-monitoring` skill after `live-integrations` and wires the error reporter:
+Sentry-compatible SDK with the DSN from the environment, PII scrubbing, the health route with the monitoring
+probe, `.env.example`, `deploy/monitoring/` (GlitchTip compose file + setup guide with the uptime checks). It
+finishes when `python3 "$OC_ROOT/hooks/monitoring-check.py" static --project-dir "$PROJECT_DIR"` exits 0; the
+gate's `tour` stage then sends the probe error through the production build.
 
 ### 3b: Integration (`general-purpose` subagent)
 

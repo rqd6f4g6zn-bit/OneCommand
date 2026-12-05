@@ -239,7 +239,9 @@ def test_website_carries_performance_budget_media_and_cms_login(tmp_path):
     out = tmp_path / "spec.json"
     assert bp("expand", "website", "--tier", "enterprise", "--out", str(out)).returncode == 0
     spec = json.loads(out.read_text())
-    assert spec["performance_budget"] == {"lcp_ms": 2000, "cls": 0.05, "page_kb": 1200}
+    budget = spec["performance_budget"]
+    assert {k: budget[k] for k in ("lcp_ms", "cls", "page_kb")} == {"lcp_ms": 2000, "cls": 0.05, "page_kb": 1200}
+    assert budget["mobile"]["lcp_ms"] == 2400 and budget["lighthouse"]["performance"] == 90
     assert [v["name"] for v in spec["media"]["videos"]] == ["hero", "imagefilm"]
     assert spec["demo"]["login_path"] == "/admin/login"
     mvp = json.loads(bp("expand", "website", "--tier", "mvp").stdout)

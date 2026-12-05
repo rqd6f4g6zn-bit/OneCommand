@@ -73,7 +73,7 @@ check("plugin.json version", "version" in plugin_meta,
       "Repo missing .claude-plugin/plugin.json — git pull")
 
 # ── 3. Commands present in repo ───────────────────────────────────────────────
-required_cmds = ["onecommand.md", "oc-resume.md", "oc-save.md", "onecommand-status.md", "oc-doctor.md", "oc-update.md"]
+required_cmds = ["onecommand.md", "oc-resume.md", "oc-save.md", "onecommand-status.md", "oc-doctor.md", "oc-update.md", "oc-change.md"]
 cmds_dir = repo / "commands"
 missing_cmds = [c for c in required_cmds if not (cmds_dir / c).exists()]
 check("All commands in repo", not missing_cmds,

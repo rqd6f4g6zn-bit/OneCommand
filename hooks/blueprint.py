@@ -522,6 +522,11 @@ def check(spec: dict[str, Any]) -> tuple[list[str], list[str]]:
     features = set(spec.get("features") or [])
     criteria = spec.get("acceptance_criteria") or []
     sources = {c.get("source") for c in criteria if isinstance(c, dict)}
+    # A criterion retired by a change request (/oc-change, hooks/change.py) with its reason is not "dropped".
+    for c in spec.get("retired_criteria") or []:
+        if isinstance(c, dict) and c.get("source") and str(c.get("reason") or "").strip():
+            sources.add(c["source"])
+            notes.append(f"criterion {c['source']} retired by {c.get('change', 'a change')}: {c['reason']}")
     blueprints = [bp] + [load(i) for i in ref.get("with") or []]
     if scope_of(bp) == "website":
         for i in ref.get("context") or []:

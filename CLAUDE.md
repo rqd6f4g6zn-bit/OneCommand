@@ -6,7 +6,7 @@ OneCommand is a Claude Code plugin that builds complete, production-ready softwa
 
 ```
 .claude-plugin/plugin.json   # Plugin manifest
-commands/                    # Slash commands (/onecommand, /onecommand-status, /oc-save, /oc-resume, /oc-doctor, /oc-update, /oc-skills, /emil, /unslop)
+commands/                    # Slash commands (/onecommand, /oc-change, /onecommand-status, /oc-save, /oc-resume, /oc-doctor, /oc-update, /oc-skills, /emil, /unslop)
 skills/                      # Reusable skills invoked by agents and commands
 agents/                      # Specialized agents for each build phase
 orchestrator/                # parts of the orchestrator read only when needed (build targets, 3b steps)
@@ -17,6 +17,8 @@ docs/superpowers/            # Design specs and implementation plans
 ## Commands
 
 - `/onecommand "<prompt>"` — Build a complete software system from a description
+- `/oc-change "<change>"` — Evolve a built project: spec patch with own criteria, only affected parts rebuilt,
+  full gate, every criterion that passed before must still pass (`hooks/change.py`)
 - `/onecommand-status` — Show current build phase progress
 - `/oc-save` — Save build state so `/clear` is safe
 - `/oc-resume` — Resume an interrupted build from the last completed phase
@@ -31,8 +33,8 @@ docs/superpowers/            # Design specs and implementation plans
 ```
 Phase 1: Spec          → spec-analyzer (incl. acceptance_criteria, validated) + stack-detector
 Phase 2: Parallel      → frontend-agent (Claude, 3D scenes via web-3d) + backend-agent (Codex)
-Phase 3: Integration   → integration subagent + live-integrations + marketing-agent
-Phase 4: Gate          → test-agent: quality-gate.sh static → acceptance-tester (Playwright) → e2e → tour + screenshot review; self-healer
+Phase 3: Integration   → integration subagent + live-integrations + error-monitoring + marketing-agent
+Phase 4: Gate          → test-agent: quality-gate.sh static → acceptance-tester (Playwright) → e2e → tour + screenshot review → phone visit (perf) → monitoring probe; self-healer
 Phase 5: Automations   → automation-installer skill
 Phase 6: Exceed        → exceed-expectations + security-agent + demo-cleaner, then regression gate
 Phase 7: Self-Improve  → self-improve-agent (writes to ~/.onecommand/memory/)
@@ -75,6 +77,22 @@ never stops for `/clear`. auto-clear SAVE is a silent checkpoint after every pha
   size and geometry compression per model, poster ≤ 200 KB, and per component reduced-motion handling, a
   no-WebGL fallback, lazy loading, an accessible name, HTML controls for configurators and credits for
   third-party models; used by the `web-3d` skill. Games use `threejs-builder`.
+- `hooks/perf-gate.py validate|defaults|run` (stage `tour`, step `perf`, also in wp-gate): the phone visit —
+  Lighthouse's mobile profile (412×823, CPU 4×, 150 ms, 1.6 Mbit/s, no cache), every static page against
+  `spec.performance_budget.mobile` (LCP, FCP, CLS, TBT, JS/CSS/font/image/total KB, requests), Lighthouse category
+  minimums from `performance_budget.lighthouse` (needs `lighthouse` in the project), audits with fixes as warnings.
+  The top-level `lcp_ms`/`cls`/`page_kb` stay the UI tour's desktop budget. Report: `.onecommand/perf/report.md`.
+- `hooks/monitoring-check.py validate|static|probe` (spec `monitoring`; skill `error-monitoring`, Phase 3):
+  `static` (step `monitoring` in stage static) checks SDK, DSN from env, no `sendDefaultPii`, health route, probe,
+  `.env.example`, `deploy/monitoring/` (GlitchTip); `probe` (stage tour) runs the production build against a local
+  fake ingest and requires the test error without cookie/Authorization.
+- `hooks/change.py plan|show|apply|check|finish|abandon|list` (`/oc-change`): change records in
+  `.onecommand/changes/CHG-###.json` with a baseline (git, spec hash, acceptance verdicts) and a `spec_patch`
+  (set/add/change/remove). `apply` validates (new criteria continue the ids, changed ones keep id and `source`,
+  removals need a reason → `retired_criteria`, which `blueprint.py check` accepts) and re-runs the Phase 1
+  validators, restoring the spec on failure. `check` after the full gate: no regression of a criterion that passed
+  at the baseline, new/changed criteria pass, no undeclared destructive migration. `finish` bumps the version and
+  writes CHANGELOG.md.
 - Exit codes: 0 passed · 1 failed · 2 usage error · 3 not applicable (no package.json).
 
 ## Domain Blueprints
