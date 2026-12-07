@@ -252,9 +252,10 @@ def test_project_check_finds_missing_facts_and_redirects(project, tmp_path):
     res = rd(built, "check", "--spec", str(spec_path), "--project-dir", str(built))
     assert res.returncode == 1
     assert "Lindenstraße 12" in res.stdout and "defines no redirects" in res.stdout
+    assert "Jetzt anrufen" in res.stdout, "the header's call button is checked for websites too"
 
     shown = [f for f in spec["redesign"]["facts"] if f["show"] and f["field"] not in ("Logo", "Dokument")]
-    content = {"facts": [f["value"] for f in shown]}
+    content = {"facts": [f["value"] for f in shown], "call": spec["redesign"]["header"]["call"]["href"]}
     (built / "content").mkdir()
     (built / "content/business.json").write_text(json.dumps(content, ensure_ascii=False))
     redirects = ",\n".join(f"{{ source: '{r['from']}', destination: '{r['to']}', permanent: true }}"
