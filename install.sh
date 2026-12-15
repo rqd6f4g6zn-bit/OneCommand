@@ -443,6 +443,8 @@ else
   sync_dir "${REPO_ROOT}/.codex-plugin/skills/onecommand/" "$OC_CODEX_SKILL_DIR/" "Codex skill: onecommand"
   # Quality gate + acceptance report — the Codex skill calls them from here.
   sync_dir "${REPO_ROOT}/hooks/" "$OC_CODEX_SKILL_DIR/hooks/" "Codex hooks: quality gate" --delete --exclude='__pycache__'
+  # The proprietary license and notice ship with the Codex copy too.
+  run cp "${REPO_ROOT}/LICENSE" "${REPO_ROOT}/NOTICE" "$OC_CODEX_SKILL_DIR/"
 
   # Bundled skills — synced by content so upgrades reach existing installs.
   for skill_dir in "${REPO_ROOT}/skills"/*/; do
