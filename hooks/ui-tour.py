@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: LicenseRef-UrbanHolding-Proprietary
+# Copyright (c) 2026 Urban Holding UG. All rights reserved. No AI training or TDM (Sec. 44b UrhG); see LICENSE.
 """OneCommand UI tour.
 
 Acceptance tests check behaviour against a minimal seed. They do not look at the

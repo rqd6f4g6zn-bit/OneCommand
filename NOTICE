@@ -1,10 +1,23 @@
 OneCommand
-Copyright (c) 2026 Urban Holding UG
+Copyright (c) 2026 Urban Holding UG. Alle Rechte vorbehalten. All rights reserved.
 
-This software was created by Urban Holding UG.
-All rights reserved.
+This software is proprietary. See LICENSE. Public visibility of the source code is not a
+license to copy, modify, distribute or reuse it.
 
-The name "Urban Holding UG", the OneCommand brand, and all associated
-intellectual property are owned exclusively by Urban Holding UG.
+KI-Vorbehalt / AI reservation
+Use of this software for training, fine-tuning or evaluating AI models, for datasets,
+embeddings or retrieval indexes, for scraping or text and data mining, and for
+AI-assisted rebuilds is prohibited. Text and data mining is reserved under Section 44b(3)
+UrhG and Article 4(3) of Directive (EU) 2019/790 (machine-readable: ai.txt,
+.well-known/tdmrep.json).
 
-This notice must be preserved in all copies and distributions.
+Versions up to and including 1.21.0 were published under the MIT License.
+
+Third-party parts keep their own licenses:
+  skills/emil/    Emil Kowalski, MIT License
+  skills/unslop/  Damir Sokolovsky (heydamir/unslop), CC BY 4.0
+
+The name "Urban Holding UG", the OneCommand brand, and all associated intellectual
+property are owned exclusively by Urban Holding UG.
+
+This notice must be preserved in all copies.

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: LicenseRef-UrbanHolding-Proprietary
+# Copyright (c) 2026 Urban Holding UG. All rights reserved. No AI training or TDM (Sec. 44b UrhG); see LICENSE.
 """OneCommand redesign — an existing website becomes a new site with admin software.
 
 The old site is read completely, public business information about its operator is researched, and both turn

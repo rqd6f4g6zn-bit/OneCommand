@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: LicenseRef-UrbanHolding-Proprietary
+# Copyright (c) 2026 Urban Holding UG. All rights reserved. No AI training or TDM (Sec. 44b UrhG); see LICENSE.
 """OneCommand scene3d — check the 3D scenes of a website or web app.
 
 Part of the web-3d skill · Copyright © 2026 Urban Holding UG

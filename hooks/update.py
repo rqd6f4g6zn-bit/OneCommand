@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: LicenseRef-UrbanHolding-Proprietary
+# Copyright (c) 2026 Urban Holding UG. All rights reserved. No AI training or TDM (Sec. 44b UrhG); see LICENSE.
 """OneCommand self-update.
 
 Detects when a newer OneCommand is available on the tracked branch of the git

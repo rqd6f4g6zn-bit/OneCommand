@@ -413,6 +413,25 @@ directory already contains a OneCommand spec, that directory is used instead (re
 
 Every run stores learned patterns in `~/.onecommand/memory/`. Over time, OneCommand makes better stack decisions and produces fewer errors on the first attempt.
 
+## License
+
+OneCommand is **proprietary software** — Copyright © 2026 Urban Holding UG, all rights reserved
+([LICENSE](LICENSE), German version governs). Public visibility of the code is not a license: copying, forking,
+redistribution, modification and competing products need written permission.
+
+**No AI use of this code.** Training, fine-tuning or evaluating AI models, datasets, embeddings or retrieval
+indexes, scraping / text and data mining and AI-assisted rebuilds are prohibited. Text and data mining is reserved
+under § 44b(3) UrhG and Art. 4(3) Directive (EU) 2019/790, machine-readable in [`ai.txt`](ai.txt),
+[`.well-known/tdmrep.json`](.well-known/tdmrep.json) and the license header of every script. Running OneCommand
+as intended with Claude Code or Codex is allowed; turn off model-training data sharing with your provider.
+
+Versions up to 1.21.0 were released under the MIT License, which still applies to copies of those versions.
+Bundled third-party skills keep their own licenses: `skills/emil` (MIT, Emil Kowalski) and `skills/unslop`
+(CC BY 4.0, Damir Sokolovsky). Licensing requests: [usc-software-ug.de](https://usc-software-ug.de).
+
+Websites that OneCommand builds reserve AI training the same way by default (`robots.txt` for training crawlers,
+`ai.txt`, TDMRep) while staying visible to AI search; `"ai_training": "allow"` in the spec turns it off.
+
 ---
 
 <p align="center">

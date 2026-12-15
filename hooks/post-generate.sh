@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: LicenseRef-UrbanHolding-Proprietary
+# Copyright (c) 2026 Urban Holding UG. All rights reserved. No AI training or TDM (Sec. 44b UrhG); see LICENSE.
 # OneCommand post-generate hook
 # Runs automatically after code generation phases complete.
 # Performs: npm install, .env.local bootstrap, Prisma client generation.

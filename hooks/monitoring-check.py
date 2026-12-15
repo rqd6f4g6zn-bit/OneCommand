@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: LicenseRef-UrbanHolding-Proprietary
+# Copyright (c) 2026 Urban Holding UG. All rights reserved. No AI training or TDM (Sec. 44b UrhG); see LICENSE.
 """OneCommand error monitoring — errors after go-live reach the team, not only the visitor.
 
 A delivered app that throws in production tells nobody: the visitor sees an error page, the log rotates

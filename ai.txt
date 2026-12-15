@@ -1,0 +1,8 @@
+# ai.txt — OneCommand, Urban Holding UG
+# Text and data mining reserved under Section 44b(3) UrhG and Art. 4(3) Directive (EU) 2019/790.
+# No AI training, fine-tuning, datasets, embeddings, retrieval indexes or AI-assisted rebuilds.
+# License: LICENSE (proprietary, all rights reserved). Requests: https://usc-software-ug.de
+
+User-Agent: *
+Disallow: /
+Disallow: *
