@@ -13,6 +13,7 @@ All in the block theme `wordpress/themes/<theme>/` or the site plugin — no ext
 | PWA manifest / icons | Site icon set in `seed.php` (`site_icon` option, ≥ 512 px image) and `<meta name="theme-color">` from the brand palette (`wp_head`) |
 | Component variants | Block style variations (`register_block_style()` or `styles/blocks/*.json`) for buttons, groups, images — instead of custom CSS classes editors must remember |
 | Sitemap / robots | Core `/wp-sitemap.xml` and `robots.txt` — verify they list the CPTs, exclude test-only content |
+| robots.txt AI block (step 8) | Unless the spec sets `"ai_training": "allow"`: in the site plugin, a `robots_txt` filter that prepends the training-crawler group from step 8 (`Disallow: /` for those bots only, `User-agent: *` stays open); `wp_head` prints `<meta name="tdm-reservation" content="1">`; `ai.txt` and `.well-known/tdmrep.json` as static files in the web root (or served by an `init` rewrite when the root is not writable) |
 
 - **Editor experience**: page patterns locked where layout matters (`"templateLock": "contentOnly"` on the
   pattern's group), `template` + `template_lock` on CPTs (menu item, team member) so editors fill fields

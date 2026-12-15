@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: LicenseRef-UrbanHolding-Proprietary
+# Copyright (c) 2026 Urban Holding UG. All rights reserved. No AI training or TDM (Sec. 44b UrhG); see LICENSE.
 """OneCommand ship — deploy a built project, test it live, roll back on failure.
 
 A build is "shipped" only when the deployed URL passes the live checks:

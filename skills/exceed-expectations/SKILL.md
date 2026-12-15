@@ -205,15 +205,45 @@ export default function sitemap(): MetadataRoute.Sitemap {
 }
 ```
 
-### 8. robots.txt
-Create `public/robots.txt`:
+### 8. robots.txt + AI training reservation
+Create `public/robots.txt`. AI **training** crawlers are blocked by default (TDM reservation under § 44b(3) UrhG /
+Art. 4(3) DSM Directive, which must be machine-readable); AI **search and answer** bots stay allowed, so the site
+still shows up in ChatGPT, Claude and Perplexity answers. `Google-Extended` does not affect Google Search.
 ```
+# AI training reserved (Section 44b(3) UrhG). Search and answer bots are welcome.
+User-agent: GPTBot
+User-agent: ClaudeBot
+User-agent: anthropic-ai
+User-agent: CCBot
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+User-agent: Bytespider
+User-agent: meta-externalagent
+User-agent: Amazonbot
+User-agent: cohere-ai
+User-agent: Diffbot
+User-agent: Omgilibot
+User-agent: Timpibot
+Disallow: /
+
 User-agent: *
 Allow: /
 Disallow: /api/
 Disallow: /dashboard/
 Sitemap: https://yourapp.com/sitemap.xml
 ```
+Also create `public/.well-known/tdmrep.json` (W3C TDMRep) and `public/ai.txt`:
+```json
+[{ "location": "/*", "tdm-reservation": 1 }]
+```
+```
+# ai.txt — text and data mining reserved (Section 44b(3) UrhG)
+User-Agent: *
+Disallow: /
+```
+and add `<meta name="tdm-reservation" content="1">` to the root layout's `<head>`.
+Skip the whole AI block only when the spec sets `"ai_training": "allow"` (the operator wants to be in training
+data); a client's `/oc-redesign` brief that asks for it counts. Without the key, block.
 
 ---
 

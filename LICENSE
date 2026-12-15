@@ -1,21 +1,172 @@
-MIT License
+OneCommand — Proprietäre Lizenz / Proprietary License
+Version 1.0, gültig ab OneCommand 1.22.0 (2026-12-15)
 
-Copyright (c) 2026 Urban Holding UG
+Copyright (c) 2026 Urban Holding UG. Alle Rechte vorbehalten. All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+Die deutsche Fassung ist maßgeblich. Die englische Fassung ist eine Übersetzung.
+The German version governs. The English version is a translation.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+===============================================================================
+DEUTSCHE FASSUNG
+===============================================================================
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+§ 1 Gegenstand
+(1) „Software“ bezeichnet OneCommand mit allen Dateien dieses Repositorys und jeder
+    Kopie davon: Quellcode, Skripte, Skills, Agenten, Befehle, Prompts, Anweisungstexte,
+    Blueprints, Vorlagen, Tests, Dokumentation, Bilder sowie deren Aufbau, Reihenfolge
+    und Auswahl.
+(2) „Rechteinhaberin“ ist die Urban Holding UG (haftungsbeschränkt).
+(3) Ausgenommen sind die in § 9 genannten Bestandteile Dritter.
+
+§ 2 Vorbehalt aller Rechte
+Alle Rechte an der Software, insbesondere die Rechte zur Vervielfältigung, Bearbeitung,
+Umgestaltung, Übersetzung, Verbreitung, öffentlichen Zugänglichmachung und Vermietung
+(§§ 15 ff., 69c UrhG), bleiben der Rechteinhaberin vorbehalten. Soweit diese Lizenz ein
+Recht nicht ausdrücklich einräumt, ist es nicht eingeräumt. Die Sichtbarkeit des
+Quellcodes in einem öffentlichen Repository ist keine Lizenz.
+
+§ 3 Erlaubte Nutzung
+(1) Wer von der Rechteinhaberin eine schriftliche Lizenz erhalten hat („Lizenznehmer“),
+    darf die Software im darin genannten Umfang installieren und benutzen, um eigene
+    Softwareprojekte zu erstellen.
+(2) Ohne eine solche Lizenz ist nur das Ansehen des Quellcodes im Browser auf der Seite
+    des Repositorys erlaubt.
+(3) Ergebnisse, die ein Lizenznehmer mit der Software erzeugt (die gebauten Projekte),
+    gehören dem Lizenznehmer. Die Software selbst und ihre Anweisungstexte werden dadurch
+    nicht Teil dieser Ergebnisse und nicht frei.
+
+§ 4 Verbote
+Ohne vorherige schriftliche Zustimmung der Rechteinhaberin ist untersagt:
+  a) die Software ganz oder teilweise zu kopieren, zu forken, zu spiegeln, zu
+     veröffentlichen, weiterzugeben, zu verkaufen, zu vermieten, zu unterlizenzieren oder
+     als Dienst anzubieten;
+  b) die Software zu bearbeiten, zu übersetzen oder abgeleitete Werke zu erstellen,
+     einschließlich der Übernahme von Skills, Agenten, Prompts oder Blueprints in andere
+     Produkte;
+  c) die Software zu dekompilieren, zu zerlegen oder ihre Schutzmechanismen und Hinweise
+     zu entfernen, soweit § 69e UrhG dies nicht zwingend erlaubt;
+  d) die Software zur Entwicklung eines Konkurrenzprodukts zu verwenden;
+  e) Urheberrechts-, Marken- und Lizenzhinweise zu entfernen oder zu verändern.
+
+§ 5 Verbot der Nutzung für künstliche Intelligenz
+(1) Untersagt ist jede Verwendung der Software oder von Teilen davon
+  a) zum Training, Vortraining, Feintuning, Destillieren oder Evaluieren von Modellen
+     des maschinellen Lernens oder sonstiger KI-Systeme;
+  b) als Bestandteil von Datensätzen, Korpora oder Benchmarks;
+  c) zum Erstellen von Embeddings, Vektor- oder Suchindizes und Retrieval-Systemen
+     (RAG), die anderen als dem Lizenznehmer zur Verfügung stehen;
+  d) zum automatisierten Auslesen (Scraping, Crawling, Text- und Data-Mining);
+  e) um mit Hilfe von KI-Systemen die Software, ihre Skills, Agenten, Prompts oder
+     Blueprints ganz oder teilweise nachzubauen, umzuformulieren oder zu „waschen“.
+(2) Die Rechteinhaberin erklärt hiermit den Nutzungsvorbehalt nach § 44b Abs. 3 UrhG
+    und Art. 4 Abs. 3 der Richtlinie (EU) 2019/790 für die gesamte Software. Der
+    Vorbehalt ist zusätzlich maschinenlesbar erklärt in den Dateien `ai.txt` und
+    `.well-known/tdmrep.json` dieses Repositorys sowie in den Lizenzköpfen der Dateien.
+(3) Nicht untersagt ist es, dass ein Lizenznehmer die Software bestimmungsgemäß mit
+    KI-Assistenten ausführt (etwa Claude Code oder Codex), solange die Software dabei
+    nicht zum Training dieser oder anderer Modelle verwendet wird. Der Lizenznehmer
+    schaltet dazu die Freigabe seiner Daten für Modelltraining beim jeweiligen Anbieter
+    ab, sofern der Anbieter das anbietet.
+
+§ 6 Verstöße
+(1) Jeder Verstoß gegen §§ 4 oder 5 beendet sämtliche Nutzungsrechte sofort und ohne
+    Kündigung. Alle Kopien sind unverzüglich zu löschen.
+(2) Ansprüche auf Unterlassung, Beseitigung, Auskunft, Vernichtung und Schadensersatz
+    (§§ 97 ff. UrhG), einschließlich Schadensersatz nach der Lizenzanalogie, bleiben
+    vorbehalten.
+(3) Ein mit KI-Systemen unter Verstoß gegen § 5 erzeugtes Modell, Datensatz oder Index
+    ist auf Verlangen der Rechteinhaberin zu löschen; über die Verwendung ist Auskunft
+    zu erteilen.
+
+§ 7 Gewährleistung und Haftung
+Die Software wird ohne Gewähr bereitgestellt, soweit gesetzlich zulässig. Die Haftung
+der Rechteinhaberin ist auf Vorsatz und grobe Fahrlässigkeit beschränkt; unberührt
+bleibt die Haftung für die Verletzung von Leben, Körper oder Gesundheit und nach dem
+Produkthaftungsgesetz. Abweichende Regelungen in einem schriftlichen Lizenzvertrag gehen
+vor.
+
+§ 8 Frühere Versionen
+Versionen bis einschließlich OneCommand 1.21.0 wurden unter der MIT-Lizenz
+veröffentlicht. Für Kopien dieser Versionen gilt die MIT-Lizenz fort. Ab Version 1.22.0
+gilt ausschließlich diese Lizenz.
+
+§ 9 Bestandteile Dritter
+Folgende Bestandteile stehen unter ihren eigenen Lizenzen, die dieser Lizenz vorgehen:
+  - `skills/emil/` — Emil Kowalski, MIT-Lizenz (`skills/emil/LICENSE`)
+  - `skills/unslop/` — Damir Sokolovsky (heydamir/unslop), CC BY 4.0
+    (`skills/unslop/LICENSE`)
+Die Namensnennungen und Lizenzdateien dieser Bestandteile dürfen nicht entfernt werden.
+
+§ 10 Schlussbestimmungen
+Es gilt deutsches Recht unter Ausschluss des UN-Kaufrechts. Gerichtsstand ist, soweit
+zulässig, der Sitz der Rechteinhaberin. Ist eine Bestimmung unwirksam, bleiben die
+übrigen wirksam. Lizenzanfragen: https://usc-software-ug.de
+
+===============================================================================
+ENGLISH VERSION (translation)
+===============================================================================
+
+1. Subject. "Software" means OneCommand with every file in this repository and every
+   copy of it: source code, scripts, skills, agents, commands, prompts, instruction
+   texts, blueprints, templates, tests, documentation, images, and their structure,
+   order and selection. "Rights holder" means Urban Holding UG (haftungsbeschränkt).
+   Third-party parts listed in section 9 are excluded.
+
+2. All rights reserved. Every right in the Software, in particular to reproduce, adapt,
+   translate, distribute, make available to the public and rent it, is reserved to the
+   rights holder. A right not expressly granted here is not granted. Public visibility
+   of the source code is not a license.
+
+3. Permitted use. A person holding a written license from the rights holder
+   ("licensee") may install and use the Software within its scope to build their own
+   software projects. Without such a license, only viewing the source code in a browser
+   on the repository's page is permitted. Projects a licensee builds with the Software
+   belong to the licensee; the Software and its instruction texts do not become part of
+   them and do not become free.
+
+4. Prohibited without prior written consent: (a) copying, forking, mirroring,
+   publishing, distributing, selling, renting, sublicensing or offering the Software as
+   a service, in whole or in part; (b) modifying, translating or creating derivative
+   works, including taking skills, agents, prompts or blueprints into other products;
+   (c) decompiling, disassembling or removing protections and notices, except where
+   mandatory law permits it; (d) using the Software to develop a competing product;
+   (e) removing or altering copyright, trademark or license notices.
+
+5. No use for artificial intelligence. Prohibited is any use of the Software or any part
+   of it (a) to train, pre-train, fine-tune, distill or evaluate machine-learning models
+   or other AI systems; (b) as part of datasets, corpora or benchmarks; (c) to create
+   embeddings, vector or search indexes or retrieval (RAG) systems available to anyone
+   other than the licensee; (d) for automated extraction (scraping, crawling, text and
+   data mining); (e) to rebuild, rephrase or "launder" the Software, its skills, agents,
+   prompts or blueprints with the help of AI systems. The rights holder hereby reserves
+   text and data mining under Section 44b(3) of the German Copyright Act (UrhG) and
+   Article 4(3) of Directive (EU) 2019/790 for the entire Software; the reservation is
+   also expressed in machine-readable form in `ai.txt`, `.well-known/tdmrep.json` and
+   the license headers of the files. A licensee may run the Software as intended with
+   AI assistants (such as Claude Code or Codex) as long as it is not used to train these
+   or other models; the licensee turns off data sharing for model training with that
+   provider where the provider offers it.
+
+6. Breach. Any breach of sections 4 or 5 terminates all rights of use immediately and
+   without notice; all copies must be deleted. Claims for injunction, removal,
+   information, destruction and damages, including damages by way of license analogy,
+   are reserved. A model, dataset or index created in breach of section 5 must be
+   deleted on request, and information about its use must be given.
+
+7. Warranty and liability. The Software is provided without warranty to the extent
+   permitted by law. Liability is limited to intent and gross negligence, except for
+   injury to life, body or health and liability under the Product Liability Act. A
+   written license agreement takes precedence.
+
+8. Earlier versions. Versions up to and including OneCommand 1.21.0 were published under
+   the MIT License, which continues to apply to copies of those versions. From version
+   1.22.0 on, only this license applies.
+
+9. Third-party parts. `skills/emil/` (Emil Kowalski, MIT License) and `skills/unslop/`
+   (Damir Sokolovsky, heydamir/unslop, CC BY 4.0) are under their own licenses, which
+   take precedence. Their credits and license files must not be removed.
+
+10. Final provisions. German law applies, excluding the UN Convention on Contracts for
+    the International Sale of Goods. Place of jurisdiction, where permitted, is the
+    rights holder's registered seat. If a provision is invalid, the others remain valid.
+    License requests: https://usc-software-ug.de

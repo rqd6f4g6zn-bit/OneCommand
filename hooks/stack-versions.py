@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: LicenseRef-UrbanHolding-Proprietary
+# Copyright (c) 2026 Urban Holding UG. All rights reserved. No AI training or TDM (Sec. 44b UrhG); see LICENSE.
 """OneCommand stack versions — one list of pinned versions instead of "@latest" in every prompt.
 
 Two builds of the same prompt should start from the same toolchain. Instructions that said

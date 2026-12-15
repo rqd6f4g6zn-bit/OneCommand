@@ -13,7 +13,7 @@
 set -euo pipefail
 
 PLUGIN_NAME="onecommand"
-PLUGIN_VERSION="1.21.0"
+PLUGIN_VERSION="1.22.0"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 DRY_RUN=false
@@ -310,7 +310,7 @@ CLAUDE_COMMANDS_DIR="$CLAUDE_DIR/commands"
 run mkdir -p "$CLAUDE_PLUGINS_DIR" "$CLAUDE_COMMANDS_DIR"
 
 # Plugin copy — content-synced, so upgrades never depend on a version bump.
-# LICENSE/NOTICE are excluded at the root only: bundled third-party skills (emil, unslop) keep theirs.
+# LICENSE/NOTICE ship with every copy (proprietary license, AI reservation); the repo-level crawler files do not.
 sync_dir "${REPO_ROOT}/" "$OC_CLAUDE_DIR/" "Claude Code plugin files → $(tilde "$OC_CLAUDE_DIR")" \
   --delete \
   --exclude='.git' \
@@ -319,8 +319,9 @@ sync_dir "${REPO_ROOT}/" "$OC_CLAUDE_DIR/" "Claude Code plugin files → $(tilde
   --exclude='install.sh' \
   --exclude='.codex-plugin' \
   --exclude='README.md' \
-  --exclude='/LICENSE' \
-  --exclude='/NOTICE' \
+  --exclude='/ai.txt' \
+  --exclude='/robots.txt' \
+  --exclude='/.well-known' \
   --exclude='docs' \
   --exclude='tests' \
   --exclude='bench' \
@@ -442,6 +443,8 @@ else
   sync_dir "${REPO_ROOT}/.codex-plugin/skills/onecommand/" "$OC_CODEX_SKILL_DIR/" "Codex skill: onecommand"
   # Quality gate + acceptance report — the Codex skill calls them from here.
   sync_dir "${REPO_ROOT}/hooks/" "$OC_CODEX_SKILL_DIR/hooks/" "Codex hooks: quality gate" --delete --exclude='__pycache__'
+  # The proprietary license and notice ship with the Codex copy too.
+  run cp "${REPO_ROOT}/LICENSE" "${REPO_ROOT}/NOTICE" "$OC_CODEX_SKILL_DIR/"
 
   # Bundled skills — synced by content so upgrades reach existing installs.
   for skill_dir in "${REPO_ROOT}/skills"/*/; do

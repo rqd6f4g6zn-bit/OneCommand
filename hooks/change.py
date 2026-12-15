@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: LicenseRef-UrbanHolding-Proprietary
+# Copyright (c) 2026 Urban Holding UG. All rights reserved. No AI training or TDM (Sec. 44b UrhG); see LICENSE.
 """OneCommand change requests — evolve a built project instead of rebuilding it.
 
 A OneCommand build delivers a verified system: every acceptance criterion has a passing test. A customer

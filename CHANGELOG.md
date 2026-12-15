@@ -2,6 +2,24 @@
 
 All notable changes to OneCommand. Versions follow `.claude-plugin/plugin.json`.
 
+## [1.22.0] — 2026-12-15
+
+### Changed
+- **License: proprietary instead of MIT.** `LICENSE` (German, governing, with English translation): all rights
+  reserved by Urban Holding UG; use only with a written license; no copying, forks, redistribution, derivative
+  works or competing products. Versions up to 1.21.0 stay under MIT. `skills/emil` (MIT) and `skills/unslop`
+  (CC BY 4.0) keep their own licenses.
+- **AI ban:** no training, fine-tuning, datasets, embeddings/RAG indexes, scraping/TDM or AI-assisted rebuilds.
+  TDM reservation under § 44b(3) UrhG, machine-readable in `ai.txt`, `.well-known/tdmrep.json`, `robots.txt` and an
+  SPDX license header in every script under `hooks/`.
+- Manifests declare `LicenseRef-UrbanHolding-Proprietary`; the installer now ships `LICENSE` and `NOTICE` with
+  every installed copy.
+
+### Added
+- Built websites reserve AI training by default (exceed-expectations step 8): training crawlers blocked in
+  `robots.txt`, `ai.txt`, `.well-known/tdmrep.json`, `tdm-reservation` meta tag; AI search bots stay allowed.
+  `"ai_training": "allow"` in the spec turns it off.
+
 ## [1.21.0] — 2026-12-05
 
 Release of everything since 1.16.0: PRs 7–15 in one update. 1.17.0 to 1.20.0 below were numbered in their pull

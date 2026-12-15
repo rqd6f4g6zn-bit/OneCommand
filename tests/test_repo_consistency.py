@@ -156,3 +156,24 @@ def test_codex_skill_covers_every_build_type(marker):
     claude = (REPO / "commands" / "onecommand.md").read_text(encoding="utf-8")
     assert marker in claude, f"{marker} missing in commands/onecommand.md"
     assert marker in codex, f"{marker} missing in the Codex skill"
+
+
+def test_license_is_proprietary_with_ai_reservation():
+    license_text = (REPO / "LICENSE").read_text()
+    assert "Alle Rechte vorbehalten" in license_text and "44b" in license_text
+    assert "MIT License" not in license_text.splitlines()[0]
+    for manifest in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json"):
+        assert json.loads((REPO / manifest).read_text())["license"] == "LicenseRef-UrbanHolding-Proprietary"
+    tdm = json.loads((REPO / ".well-known" / "tdmrep.json").read_text())
+    assert tdm[0]["tdm-reservation"] == 1
+    assert "Disallow: /" in (REPO / "ai.txt").read_text()
+    # third-party skills keep their own licenses
+    assert "MIT License" in (REPO / "skills" / "emil" / "LICENSE").read_text()
+    assert (REPO / "skills" / "unslop" / "LICENSE").is_file()
+
+
+def test_every_hook_script_carries_the_license_header():
+    missing = [p.name for p in sorted((REPO / "hooks").iterdir())
+               if p.suffix in (".py", ".sh") and "SPDX-License-Identifier: LicenseRef-UrbanHolding-Proprietary"
+               not in "\n".join(p.read_text().splitlines()[:4])]
+    assert not missing, f"license header missing: {missing}"

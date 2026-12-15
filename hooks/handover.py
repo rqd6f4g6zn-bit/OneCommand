@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: LicenseRef-UrbanHolding-Proprietary
+# Copyright (c) 2026 Urban Holding UG. All rights reserved. No AI training or TDM (Sec. 44b UrhG); see LICENSE.
 """OneCommand handover package for the end customer.
 
 A build is delivered to a developer as ONECOMMAND-DELIVERY.md. The business that
@@ -473,7 +475,7 @@ CHECK_TEXT = {
         "dm": "**{field}**: {value} (Demo-Wert) ersetzt",
         "g1": "Jede Sprache ({langs}) einmal komplett durchgeklickt, Sprachumschalter führt auf dieselbe Seite",
         "g2": "hreflang-Links zeigen auf die Produktionsdomain",
-        "w1": "sitemap.xml und robots.txt erreichbar, robots.txt sperrt die Seite nicht (kein `Disallow: /`)",
+        "w1": "sitemap.xml und robots.txt erreichbar, robots.txt sperrt die Seite nicht für Suchmaschinen (kein `Disallow: /` unter `User-agent: *`; die Sperre für KI-Trainingscrawler bleibt bewusst drin)",
         "w2": "Seite in der Google Search Console angemeldet, Sitemap eingereicht",
         "w3": "Google-Unternehmensprofil mit denselben Daten wie die Webseite (Öffnungszeiten, Telefon, Adresse)",
         "w4": "Ladezeit auf der Produktionsdomain im Budget (LCP ≤ {lcp} ms, CLS ≤ {cls}, Seite ≤ {kb} KB)",
@@ -507,7 +509,7 @@ CHECK_TEXT = {
         "dm": "**{field}**: {value} (demo value) replaced",
         "g1": "Every language ({langs}) clicked through once, the language switch leads to the same page",
         "g2": "hreflang links point to the production domain",
-        "w1": "sitemap.xml and robots.txt reachable, robots.txt does not block the site (no `Disallow: /`)",
+        "w1": "sitemap.xml and robots.txt reachable, robots.txt does not block the site for search engines (no `Disallow: /` under `User-agent: *`; the block for AI training crawlers stays on purpose)",
         "w2": "Site added to Google Search Console, sitemap submitted",
         "w3": "Google Business Profile has the same data as the website (hours, phone, address)",
         "w4": "Load time on the production domain within budget (LCP ≤ {lcp} ms, CLS ≤ {cls}, page ≤ {kb} KB)",
